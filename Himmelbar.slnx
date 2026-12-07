@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Himmelbar.Api/Himmelbar.Api.csproj" />
+    <Project Path="src/Himmelbar.CustomerApp/Himmelbar.CustomerApp.csproj" />
+    <Project Path="src/Himmelbar.Logic/Himmelbar.Logic.csproj" />
+    <Project Path="src/Himmelbar.Shared/Himmelbar.Shared.csproj" />
+    <Project Path="src/Himmelbar.StaffApp/Himmelbar.StaffApp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Himmelbar.Logic.Tests/Himmelbar.Logic.Tests.csproj" />
+  </Folder>
+</Solution>

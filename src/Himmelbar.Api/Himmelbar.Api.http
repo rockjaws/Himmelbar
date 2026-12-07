@@ -1,0 +1,6 @@
+@Himmelbar.Api_HostAddress = http://localhost:5097
+
+GET {{Himmelbar.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
