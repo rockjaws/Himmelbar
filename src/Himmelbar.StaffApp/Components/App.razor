@@ -24,8 +24,9 @@
     [CascadingParameter]
     private HttpContext HttpContext { get; set; } = default!;
 
-    // The whole app is interactive (Blazor Server), so the order screen can update live.
-    // The error page is excluded and rendered statically.
+    // The whole app is interactive (Blazor Server), so the order screen can update live. Prerendering is
+    // off because the staff login is read from the browser's storage, which is only available once the
+    // page is interactive. The error page is excluded and rendered statically.
     private IComponentRenderMode? PageRenderMode =>
-        HttpContext.AcceptsInteractiveRouting() ? InteractiveServer : null;
+        HttpContext.AcceptsInteractiveRouting() ? new InteractiveServerRenderMode(prerender: false) : null;
 }

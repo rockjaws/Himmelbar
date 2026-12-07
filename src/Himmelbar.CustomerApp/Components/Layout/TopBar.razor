@@ -7,11 +7,16 @@
 <header class="top-bar">
     <a class="brand" href="/menu">Himmelbar</a>
 
+    @* The chip also lets the guest change table (e.g. moving from indoors to the rooftop). *@
     @if (Session.Table is not null)
     {
-        <span class="table-chip" title="Din bestilling leveres til dette bord">
+        <a class="table-chip" href="/vaelg-bord" title="Din bestilling leveres til dette bord. Tryk for at skifte bord.">
             Bord @Session.Table.TableNumber · @DanishText.For(Session.Table.Area)
-        </span>
+        </a>
+    }
+    else if (Session.IsSignedIn)
+    {
+        <a class="table-chip table-chip-empty" href="/vaelg-bord">Vælg bord</a>
     }
 
     @if (Session.IsSignedIn)

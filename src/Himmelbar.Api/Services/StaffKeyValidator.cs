@@ -6,9 +6,9 @@ using Himmelbar.Shared.Realtime;
 namespace Himmelbar.Api.Services;
 
 /// <summary>
-/// Validates the staff key (header X-Staff-Key), so only the staff app can call staff endpoints and
-/// receive all orders. A simple safeguard until "Brugere og roller" (Should Have) adds real staff login.
-/// The key is configured in appsettings.json under Staff:ApiKey.
+/// Validates the staff key (header X-Staff-Key), so only the staff app can call the staff endpoints.
+/// This is the app-level gate; on top of it each staff member logs in and their role is checked by
+/// StaffAuthorization ("Brugere og roller"). The key is configured in appsettings.json under Staff:ApiKey.
 /// </summary>
 public static class StaffKeyValidator
 {

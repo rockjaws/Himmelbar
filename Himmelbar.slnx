@@ -7,6 +7,8 @@
     <Project Path="src/Himmelbar.StaffApp/Himmelbar.StaffApp.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Himmelbar.Api.Tests/Himmelbar.Api.Tests.csproj" />
+    <Project Path="tests/Himmelbar.CustomerApp.Tests/Himmelbar.CustomerApp.Tests.csproj" />
     <Project Path="tests/Himmelbar.Logic.Tests/Himmelbar.Logic.Tests.csproj" />
   </Folder>
 </Solution>

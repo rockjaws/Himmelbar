@@ -1,0 +1,58 @@
+@implements IDisposable
+@inject StaffSession Session
+@inject NavigationManager Navigation
+
+@* Navigation by role ("Brugere og roller": "så alle kun ser relevante oplysninger"): only the owner sees
+   the menu and staff pages. The API enforces the same rules (StaffPermissions). *@
+<header class="staff-header">
+    <span class="brand">Himmelbar · Personale</span>
+
+    @if (Session.Staff is { } staff)
+    {
+        <nav>
+            <NavLink href="/" Match="NavLinkMatch.All">Ordreoverblik</NavLink>
+            @if (StaffPermissions.CanAdjustStock(staff.Role))
+            {
+                <NavLink href="/lager">Lager</NavLink>
+            }
+            @if (StaffPermissions.CanManageMenu(staff.Role))
+            {
+                <NavLink href="/menukort">Menukort</NavLink>
+            }
+            @if (StaffPermissions.CanManageStaff(staff.Role))
+            {
+                <NavLink href="/personale">Personale</NavLink>
+            }
+            <NavLink href="/qr-koder">QR-koder</NavLink>
+        </nav>
+
+        <div class="signed-in">
+            <span>@staff.Name · @DanishText.For(staff.Role)</span>
+            <button class="btn btn-secondary btn-small" @onclick="SignOutAsync">Log ud</button>
+        </div>
+    }
+</header>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        if (!RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        Session.Changed += OnSessionChanged;
+        await Session.EnsureLoadedAsync();
+    }
+
+    private void OnSessionChanged() => _ = InvokeAsync(StateHasChanged);
+
+    private async Task SignOutAsync()
+    {
+        await Session.SignOutAsync();
+        // forceLoad gives a fresh session, so the live connection of the previous staff member is closed.
+        Navigation.NavigateTo("/login", forceLoad: true);
+    }
+
+    public void Dispose() => Session.Changed -= OnSessionChanged;
+}

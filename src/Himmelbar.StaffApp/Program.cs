@@ -19,6 +19,9 @@ builder.Services.AddHttpClient<StaffApiClient>(client =>
     client.DefaultRequestHeaders.Add(ApiHeaders.StaffKey, builder.Configuration["Staff:ApiKey"] ?? string.Empty);
 });
 
+// One login per staff app session (Blazor circuit): the token holder, the session and the live connection.
+builder.Services.AddScoped<StaffAccessToken>();
+builder.Services.AddScoped<StaffSession>();
 builder.Services.AddScoped<BarDisplayListener>();
 builder.Services.AddSingleton<QrCodeService>();
 

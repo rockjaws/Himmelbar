@@ -1,0 +1,196 @@
+@page "/personale"
+@inject StaffApiClient Api
+@inject StaffSession Session
+
+<PageTitle>Personale – Himmelbar personale</PageTitle>
+
+@* Should Have "Brugere og roller": the owner gives staff a role (owner, bartender, kitchen), which decides
+   what they can see and do. New staff log in with the mobile number registered here. *@
+@if (!_isReady)
+{
+    <p class="hint">Henter...</p>
+}
+else if (!_hasAccess)
+{
+    <NoAccess />
+}
+else
+{
+    <h1>Personale</h1>
+    <p class="hint">
+        <strong>Ejer</strong> kan alt, også menukort, priser og personale. <strong>Bartender</strong> og
+        <strong>Køkken</strong> kan se og opdatere ordrer og registrere lager, men ikke ændre priser.
+    </p>
+
+    <ErrorMessage Message="@_error" />
+    @if (_message is not null)
+    {
+        <div class="notice notice-success" role="status">@_message</div>
+    }
+
+    @if (_staff is not null)
+    {
+        <table class="stock-table">
+            <thead><tr><th>Navn</th><th>Mobilnummer</th><th>Rolle</th><th></th></tr></thead>
+            <tbody>
+                @foreach (var member in _staff)
+                {
+                    var isMe = member.Id == Session.Staff!.Id;
+                    <tr>
+                        <td>@member.Name @(isMe ? "(dig)" : "")</td>
+                        <td>@member.PhoneNumber</td>
+                        <td>
+                            <select value="@member.Role" aria-label="Rolle for @member.Name" disabled="@_isBusy"
+                                    @onchange="e => ChangeRoleAsync(member, Enum.Parse<StaffRole>(e.Value!.ToString()!))">
+                                @foreach (var role in Enum.GetValues<StaffRole>())
+                                {
+                                    <option value="@role">@DanishText.For(role)</option>
+                                }
+                            </select>
+                        </td>
+                        <td class="actions">
+                            @if (!isMe)
+                            {
+                                @if (_confirmDeleteId == member.Id)
+                                {
+                                    <button class="btn btn-small btn-danger" disabled="@_isBusy" @onclick="() => DeleteAsync(member)">Ja, slet</button>
+                                    <button class="btn btn-small btn-secondary" @onclick="() => _confirmDeleteId = null">Fortryd</button>
+                                }
+                                else
+                                {
+                                    <button class="btn btn-small btn-secondary" @onclick="() => _confirmDeleteId = member.Id">Slet</button>
+                                }
+                            }
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <h2>Ny medarbejder</h2>
+        <form class="inline-form" @onsubmit="CreateAsync" @onsubmit:preventDefault>
+            <label class="field"><span>Navn</span><input @bind="_newName" @bind:event="oninput" maxlength="100" required /></label>
+            <label class="field">
+                <span>Mobilnummer</span>
+                <span class="phone-input">
+                    <span class="country-code">+45</span>
+                    <input type="tel" inputmode="numeric" @bind="_newPhoneDigits" @bind:event="oninput" maxlength="8" pattern="[0-9]{8}" placeholder="12345678" required />
+                </span>
+            </label>
+            <label class="field small">
+                <span>Rolle</span>
+                <select @bind="_newRole">
+                    @foreach (var role in Enum.GetValues<StaffRole>())
+                    {
+                        <option value="@role">@DanishText.For(role)</option>
+                    }
+                </select>
+            </label>
+            <button class="btn btn-primary" type="submit" disabled="@_isBusy">Tilføj</button>
+        </form>
+    }
+}
+
+@code {
+    private List<StaffDto>? _staff;
+    private string? _error;
+    private string? _message;
+    private bool _isReady;
+    private bool _hasAccess;
+    private bool _isBusy;
+    private int? _confirmDeleteId;
+
+    private string _newName = string.Empty;
+    private string _newPhoneDigits = string.Empty;
+    private StaffRole _newRole = StaffRole.Bartender;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _hasAccess = await Session.RequireAccessAsync(StaffPermissions.CanManageStaff);
+        _isReady = Session.IsSignedIn;
+        if (_hasAccess)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var result = await Api.GetStaffAsync();
+        if (result.IsSuccess)
+        {
+            _staff = result.Value;
+        }
+        else
+        {
+            _error = result.ErrorMessage;
+        }
+    }
+
+    private async Task CreateAsync()
+    {
+        _error = null;
+        _message = null;
+
+        if (_newPhoneDigits.Trim().Length != 8 || !_newPhoneDigits.Trim().All(char.IsDigit))
+        {
+            _error = "Indtast et mobilnummer på 8 cifre.";
+            return;
+        }
+
+        _isBusy = true;
+        var result = await Api.CreateStaffAsync(new CreateStaffRequest(_newName, "+45" + _newPhoneDigits.Trim(), _newRole));
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _message = $"{result.Value!.Name} er oprettet som {DanishText.For(result.Value.Role).ToLowerInvariant()} og kan nu logge ind med sit mobilnummer.";
+        _newName = string.Empty;
+        _newPhoneDigits = string.Empty;
+        await LoadAsync();
+    }
+
+    private async Task ChangeRoleAsync(StaffDto member, StaffRole role)
+    {
+        _error = null;
+        _message = null;
+        _isBusy = true;
+        var result = await Api.UpdateStaffRoleAsync(member.Id, role);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+        }
+        else
+        {
+            _message = $"{member.Name} er nu {DanishText.For(role).ToLowerInvariant()}.";
+        }
+
+        // Reload so the select shows the saved role (also when the change was refused).
+        await LoadAsync();
+    }
+
+    private async Task DeleteAsync(StaffDto member)
+    {
+        _error = null;
+        _message = null;
+        _isBusy = true;
+        var result = await Api.DeleteStaffAsync(member.Id);
+        _isBusy = false;
+        _confirmDeleteId = null;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _message = $"{member.Name} er slettet.";
+        await LoadAsync();
+    }
+}

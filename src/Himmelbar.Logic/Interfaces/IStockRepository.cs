@@ -24,4 +24,31 @@ public interface IStockRepository
 
     /// <summary>Checks whether there is enough stock to make/sell the requested quantity of a product.</summary>
     bool CheckStockAvailability(int productId, int quantity);
+
+    // ----------------------------------------------------------------------------------------
+    // Added for the Should Haves "Manuel lagerregulering" and "Menukort og priser" -
+    // not yet in the class diagram.
+    // ----------------------------------------------------------------------------------------
+
+    /// <summary>Gets all ingredients, ordered by name.</summary>
+    List<Ingredient> GetAllIngredients();
+
+    /// <summary>Saves a new ingredient and sets its Id. Returns false if an ingredient with the same name exists.</summary>
+    bool SaveIngredient(Ingredient ingredient);
+
+    /// <summary>
+    /// Adds <paramref name="amount"/> to an ingredient's stock (negative = shrinkage/waste) in one atomic
+    /// update, so it cannot clash with orders deducting stock at the same time. Returns false if the
+    /// ingredient does not exist or the stock would become negative.
+    /// </summary>
+    bool AdjustIngredientStock(int ingredientId, decimal amount);
+
+    /// <summary>Sets an ingredient's stock to a counted quantity. Returns false for negative values or an unknown ingredient.</summary>
+    bool UpdateIngredientStock(int ingredientId, decimal quantity);
+
+    /// <summary>
+    /// Adds <paramref name="amount"/> to a unit item's stock (negative = shrinkage/waste) in one atomic update.
+    /// Returns false if the product is not a unit item or the stock would become negative.
+    /// </summary>
+    bool AdjustUnitItemStock(int productId, int amount);
 }

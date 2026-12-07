@@ -71,6 +71,39 @@ public sealed class Cart
 
     public void Clear() => _lines.Clear();
 
+    /// <summary>
+    /// Reorder (Should Have "Genbestilling"): puts the lines of a previous order back in the cart, using the
+    /// current menu so prices are today's. Products that are no longer on the menu or are sold out are
+    /// skipped, and their names are returned so the guest can be told. Bar notes are kept.
+    /// Exact stock is checked again by the API when the order is placed.
+    /// </summary>
+    public IReadOnlyList<string> AddFromOrder(OrderDto order, IReadOnlyList<ProductDto> currentMenu)
+    {
+        var menuById = currentMenu.ToDictionary(product => product.Id);
+        var skipped = new List<string>();
+
+        foreach (var orderLine in order.Lines)
+        {
+            if (!menuById.TryGetValue(orderLine.ProductId, out var product) || !product.IsAvailable)
+            {
+                skipped.Add(orderLine.ProductName);
+                continue;
+            }
+
+            var line = _lines.FirstOrDefault(line => line.Product.Id == product.Id);
+            if (line is null)
+            {
+                line = new CartLine { Product = product, Quantity = 0 };
+                _lines.Add(line);
+            }
+
+            line.Quantity = Math.Min(line.Quantity + orderLine.Quantity, MaxQuantityPerLine);
+            line.BarNote ??= orderLine.BarNote;
+        }
+
+        return skipped;
+    }
+
     /// <summary>Restores the cart from the browser's session storage.</summary>
     public void Restore(IEnumerable<CartLine> lines)
     {

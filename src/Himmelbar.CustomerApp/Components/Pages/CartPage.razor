@@ -12,6 +12,11 @@
     <a class="back-link" href="/menu">← Fortsæt med at bestille</a>
     <h1>Din kurv</h1>
 
+    @if (_flashMessage is not null)
+    {
+        <div class="notice notice-info" role="status">@_flashMessage</div>
+    }
+
     @if (Session.Cart.IsEmpty)
     {
         <p class="lead">Din kurv er tom.</p>
@@ -58,11 +63,16 @@
 
         @if (Session.Table is null)
         {
-            <div class="notice notice-info" role="status">Scan QR-koden på dit bord, før du bestiller.</div>
+            <div class="notice notice-info" role="status">
+                Scan QR-koden på dit bord, før du bestiller, eller <a href="/vaelg-bord">vælg dit bord fra listen</a>.
+            </div>
         }
         else
         {
-            <p class="deliver-to">Leveres til <strong>Bord @Session.Table.TableNumber · @DanishText.For(Session.Table.Area)</strong></p>
+            <p class="deliver-to">
+                Leveres til <strong>Bord @Session.Table.TableNumber · @DanishText.For(Session.Table.Area)</strong>
+                · <a href="/vaelg-bord">Skift bord</a>
+            </p>
         }
 
         <ErrorMessage Message="@_error" />
@@ -77,6 +87,7 @@
 
 @code {
     private string? _error;
+    private string? _flashMessage;
     private bool _isBusy;
 
     protected override async Task OnInitializedAsync()
@@ -85,7 +96,11 @@
         if (!Session.IsSignedIn)
         {
             Navigation.NavigateTo("/velkommen");
+            return;
         }
+
+        // E.g. which items could not be reordered.
+        _flashMessage = Session.TakeFlashMessage();
     }
 
     private async Task ChangeQuantityAsync(CartLine line, int change)

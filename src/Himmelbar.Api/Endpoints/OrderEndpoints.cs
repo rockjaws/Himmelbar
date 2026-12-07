@@ -17,7 +17,7 @@ public static class OrderEndpoints
         var guestOrders = app.MapGroup("/api/orders").WithTags("Ordrer");
         guestOrders.MapPost("/", PlaceOrder);
 
-        var staffOrders = app.MapGroup("/api/orders").WithTags("Ordrer").RequireStaffKey();
+        var staffOrders = app.MapGroup("/api/orders").WithTags("Ordrer").RequireStaffKey().RequireStaff(staff => staff.CanHandleOrders());
         staffOrders.MapGet("/active", GetActiveOrders);
         staffOrders.MapPut("/{orderId:int}/status", UpdateOrderStatus);
     }
@@ -74,7 +74,7 @@ public static class OrderEndpoints
         // Step 1 in sequence diagram 2: addOrderLine(product, quantity) for each item in the cart.
         foreach (var line in request.Lines)
         {
-            if (!products.TryGetValue(line.ProductId, out var product))
+            if (!products.TryGetValue(line.ProductId, out var product) || !product.IsActive)
             {
                 return ApiErrors.BadRequest("En af varerne findes ikke længere på menukortet. Opdater din kurv.");
             }
@@ -111,12 +111,14 @@ public static class OrderEndpoints
         Results.Ok(orderRepository.GetActiveOrders().Select(order => order.ToDto()).ToList());
 
     /// <summary>
-    /// Sequence diagram 3: staff change the order's status. Order saves the status and then notifies
-    /// both GuestNotifier (the guest's phone) and BarDisplayNotifier (all bar screens).
+    /// Sequence diagram 3: staff change the order's status. The logged-in staff member becomes the one
+    /// handling the order (Staff.updateOrderStatus). Order saves the status and then notifies both
+    /// GuestNotifier (the guest's phone) and BarDisplayNotifier (all bar screens).
     /// </summary>
     private static IResult UpdateOrderStatus(
         int orderId,
         UpdateOrderStatusRequest request,
+        HttpContext httpContext,
         IOrderRepository orderRepository,
         GuestNotifier guestNotifier,
         BarDisplayNotifier barDisplayNotifier)
@@ -137,7 +139,7 @@ public static class OrderEndpoints
 
         try
         {
-            order.UpdateStatus(request.NewStatus);
+            httpContext.CurrentStaff().UpdateOrderStatus(order, request.NewStatus);
         }
         catch (InvalidOperationException ex)
         {

@@ -6,12 +6,24 @@ using Microsoft.Data.Sqlite;
 namespace Himmelbar.Api.Data;
 
 /// <summary>
-/// Creates the database tables on startup and fills an empty database with a starting menu,
-/// tables, ingredients and staff. Menu editing ("Menukort og priser") is Should Have, so until then
-/// the menu is maintained here.
+/// Creates the database tables on startup, upgrades databases created by earlier versions, and fills an
+/// empty database with a starting menu, tables, ingredients and staff. After that the owner maintains
+/// the menu in the staff app ("Menukort og priser").
 /// </summary>
 public static class DatabaseInitializer
 {
+    /// <summary>
+    /// The seeded staff with their login numbers. The numbers are needed to log in to the staff app
+    /// (mobile number + temporary code).
+    /// </summary>
+    public static readonly IReadOnlyList<(string Name, string PhoneNumber, StaffRole Role)> SeedStaffMembers =
+    [
+        ("Maja", "+4511111111", StaffRole.Owner),
+        ("Jonas", "+4522222222", StaffRole.Bartender),
+        ("Sara", "+4533333333", StaffRole.Bartender),
+        ("Ali", "+4544444444", StaffRole.Kitchen)
+    ];
+
     public static void Initialize(SqlDatabaseHandler database)
     {
         using (var connection = database.OpenConnection())
@@ -20,6 +32,7 @@ public static class DatabaseInitializer
             // which gives better response times with many concurrent users.
             Execute(connection, null, "PRAGMA journal_mode = WAL;");
             Execute(connection, null, DatabaseSchema.CreateTables);
+            Migrate(connection);
 
             using var countProducts = SqlDatabaseHandler.CreateCommand(connection, null, "SELECT COUNT(*) FROM Product;");
             if (Convert.ToInt32(countProducts.ExecuteScalar()) > 0)
@@ -31,12 +44,47 @@ public static class DatabaseInitializer
         Seed(database);
     }
 
+    /// <summary>
+    /// Brings a database created by the MVP version up to date. Each step is safe to run again.
+    /// </summary>
+    private static void Migrate(SqliteConnection connection)
+    {
+        // "Menukort og priser": products can be hidden instead of deleted.
+        AddColumnIfMissing(connection, "Product", "isActive", "BIT NOT NULL DEFAULT 1");
+
+        // "Brugere og roller": staff log in with their mobile number.
+        AddColumnIfMissing(connection, "Staff", "phoneNumber", "VARCHAR(20) NULL");
+        Execute(connection, null, "CREATE UNIQUE INDEX IF NOT EXISTS UX_Staff_phoneNumber ON Staff(phoneNumber);");
+
+        // Staff seeded by the MVP version had no phone number and therefore could not log in.
+        foreach (var (name, phoneNumber, _) in SeedStaffMembers)
+        {
+            Execute(connection, null,
+                """
+                UPDATE Staff SET phoneNumber = $phoneNumber
+                WHERE name = $name AND phoneNumber IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM Staff WHERE phoneNumber = $phoneNumber);
+                """,
+                ("$name", name), ("$phoneNumber", phoneNumber));
+        }
+    }
+
+    private static void AddColumnIfMissing(SqliteConnection connection, string table, string column, string definition)
+    {
+        // PRAGMA table_info lists the table's columns; table/column names are constants from this class.
+        using var command = SqlDatabaseHandler.CreateCommand(connection, null, $"SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = $column;",
+            ("$column", column));
+        if (Convert.ToInt32(command.ExecuteScalar()) == 0)
+        {
+            Execute(connection, null, $"ALTER TABLE \"{table}\" ADD COLUMN {column} {definition};");
+        }
+    }
+
     private static void Seed(SqlDatabaseHandler database)
     {
         Dictionary<string, Ingredient> ingredients;
 
-        // Staff, tables and ingredients have no "save" method in the repositories,
-        // so they are inserted directly in one transaction.
+        // Tables, staff and ingredients are inserted directly in one transaction.
         using (var connection = database.OpenConnection())
         using (var transaction = connection.BeginTransaction(deferred: false))
         {
@@ -53,19 +101,11 @@ public static class DatabaseInitializer
 
     private static void SeedStaff(SqliteConnection connection, SqliteTransaction transaction)
     {
-        (string Name, StaffRole Role)[] staff =
-        [
-            ("Maja", StaffRole.Owner),
-            ("Jonas", StaffRole.Bartender),
-            ("Sara", StaffRole.Bartender),
-            ("Ali", StaffRole.Kitchen)
-        ];
-
-        foreach (var (name, role) in staff)
+        foreach (var (name, phoneNumber, role) in SeedStaffMembers)
         {
             Execute(connection, transaction,
-                "INSERT INTO Staff (name, role) VALUES ($name, $role);",
-                ("$name", name), ("$role", role.ToString()));
+                "INSERT INTO Staff (name, phoneNumber, role) VALUES ($name, $phoneNumber, $role);",
+                ("$name", name), ("$phoneNumber", phoneNumber), ("$role", role.ToString()));
         }
     }
 

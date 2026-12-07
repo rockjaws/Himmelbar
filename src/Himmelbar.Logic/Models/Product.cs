@@ -19,6 +19,12 @@ public abstract class Product
     /// <summary>Does the product contain alcohol? Decides whether the order is flagged for an ID check when served.</summary>
     public bool ContainsAlcohol { get; set; }
 
+    /// <summary>
+    /// Is the product shown on the guests' menu? The owner hides products instead of deleting them,
+    /// because old orders still refer to them (Should Have "Menukort og priser": "oprette, rette og skjule").
+    /// </summary>
+    public bool IsActive { get; set; } = true;
+
     /// <summary>Can <paramref name="requestedQuantity"/> pieces be made/sold with the current stock?</summary>
     public abstract bool IsAvailable(int requestedQuantity);
 

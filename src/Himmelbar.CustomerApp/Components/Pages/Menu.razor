@@ -16,7 +16,9 @@
 
         @if (Session.Table is null)
         {
-            <div class="notice notice-info" role="status">Scan QR-koden på dit bord for at kunne bestille.</div>
+            <div class="notice notice-info" role="status">
+                Scan QR-koden på dit bord for at kunne bestille, eller <a href="/vaelg-bord">vælg dit bord fra listen</a>.
+            </div>
         }
         else if (!Session.Table.IsOpen)
         {

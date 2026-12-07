@@ -1,0 +1,86 @@
+@page "/vaelg-bord"
+@inject GuestSession Session
+@inject HimmelbarApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Vælg bord – Himmelbar</PageTitle>
+
+@* Alternative to scanning the QR code: the guest picks their table from a list, grouped by area
+   (indoor / rooftop terrace). Closed tables cannot be chosen (Nielsen: Error prevention), and the
+   current table is marked (Nielsen: Visibility of system status). *@
+<section class="screen">
+    <a class="back-link" href="/menu">← Tilbage</a>
+    <h1>Vælg dit bord</h1>
+    <p class="hint">Du kan også scanne QR-koden på bordet. Bordnummeret står på skiltet ved QR-koden.</p>
+
+    <ErrorMessage Message="@_error" />
+
+    @if (_tables is null && _error is null)
+    {
+        <p class="hint">Henter borde...</p>
+    }
+    else if (_tables is not null)
+    {
+        @foreach (var area in _tables.GroupBy(table => table.Area).OrderBy(group => group.Key))
+        {
+            <h2 class="section-title">@DanishText.For(area.Key)</h2>
+            <div class="table-grid">
+                @foreach (var table in area.OrderBy(table => table.TableNumber))
+                {
+                    var isCurrent = Session.Table?.Id == table.Id;
+                    <button class="table-button @(isCurrent ? "current" : "")" disabled="@(!table.IsOpen || _isBusy)"
+                            aria-pressed="@(isCurrent ? "true" : "false")"
+                            aria-label="@TableLabel(table)"
+                            @onclick="() => SelectAsync(table)">
+                        <span class="table-number">@table.TableNumber</span>
+                        <span class="table-meta">@(table.IsOpen ? $"{table.SeatCount} pladser" : "Lukket")</span>
+                    </button>
+                }
+            </div>
+        }
+    }
+</section>
+
+@code {
+    private List<TableDto>? _tables;
+    private string? _error;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+
+        var result = await Api.GetTablesAsync();
+        if (result.IsSuccess)
+        {
+            _tables = result.Value;
+        }
+        else
+        {
+            _error = result.ErrorMessage;
+        }
+    }
+
+    private static string TableLabel(TableDto table) =>
+        $"Bord {table.TableNumber}, {DanishText.For(table.Area)}" + (table.IsOpen ? string.Empty : ", lukket");
+
+    private async Task SelectAsync(TableDto table)
+    {
+        _isBusy = true;
+        _error = null;
+
+        // Same lookup as the QR code (the table's QR value), so both ways end in the same state.
+        var result = await Session.SelectTableAsync(table.QrCode);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        // Back to the cart if the guest has something in it, otherwise to the menu.
+        // The menu page sends guests without a profile to the 18+ question first.
+        Navigation.NavigateTo(Session.Cart.IsEmpty ? "/menu" : "/kurv");
+    }
+}

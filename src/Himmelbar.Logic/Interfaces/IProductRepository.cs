@@ -19,4 +19,21 @@ public interface IProductRepository
 
     /// <summary>Saves a new recipe with all its lines. Recipe.CocktailId must be set.</summary>
     bool SaveRecipe(Recipe recipe);
+
+    // ----------------------------------------------------------------------------------------
+    // Added for the Should Have "Menukort og priser" - not yet in the class diagram.
+    // ----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Saves changes to an existing product (name, description, price, category, alcohol, visibility and
+    /// the Cocktail/UnitItem details). Stock is not changed here - that happens through IStockRepository.
+    /// Returns false if the product does not exist.
+    /// </summary>
+    bool UpdateProduct(Product product);
+
+    /// <summary>
+    /// Replaces a cocktail's recipe (instructions and all lines) with <paramref name="recipe"/>.
+    /// Creates the recipe if the cocktail has none yet. Recipe.CocktailId must be set.
+    /// </summary>
+    bool UpdateRecipe(Recipe recipe);
 }

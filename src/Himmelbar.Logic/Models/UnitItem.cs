@@ -11,6 +11,9 @@ public class UnitItem : Product
     /// <summary>Low-stock threshold (used by "Udsolgt og lav beholdning", which is Could Have).</summary>
     public int MinimumThreshold { get; set; }
 
+    /// <summary>Is the stock at or below the minimum threshold? Shown as a warning on the staff app's stock page.</summary>
+    public bool IsBelowMinimum => StockQuantity <= MinimumThreshold;
+
     public override bool IsAvailable(int requestedQuantity) => StockQuantity >= requestedQuantity;
 
     public override bool ReduceStock(int quantity)

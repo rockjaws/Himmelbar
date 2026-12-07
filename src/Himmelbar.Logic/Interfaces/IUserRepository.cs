@@ -1,4 +1,5 @@
 using Himmelbar.Logic.Models;
+using Himmelbar.Shared.Enums;
 
 namespace Himmelbar.Logic.Interfaces;
 
@@ -23,4 +24,26 @@ public interface IUserRepository
 
     /// <summary>Finds a staff member by id. Returns null if not found.</summary>
     Staff? GetStaffById(int staffId);
+
+    // ----------------------------------------------------------------------------------------
+    // Added for the Should Have "Brugere og roller" - not yet in the class diagram.
+    // ----------------------------------------------------------------------------------------
+
+    /// <summary>Finds a staff member by phone number (staff login). Returns null if not found.</summary>
+    Staff? GetStaffByPhone(string phoneNumber);
+
+    /// <summary>Gets all staff, ordered by name.</summary>
+    List<Staff> GetAllStaff();
+
+    /// <summary>Saves a new staff member and sets the Id. Returns false if the phone number is already used by another staff member.</summary>
+    bool SaveStaff(Staff staff);
+
+    /// <summary>Changes the role of a staff member. Returns false if the staff member does not exist.</summary>
+    bool UpdateStaffRole(int staffId, StaffRole role);
+
+    /// <summary>
+    /// Deletes a staff member. Orders they handled keep existing, but lose the link to them (staffId = NULL).
+    /// Returns false if the staff member does not exist.
+    /// </summary>
+    bool DeleteStaff(int staffId);
 }

@@ -175,7 +175,7 @@ public class Order
         }
 
         // Steps 2-5: save in the database. If this fails, the order was deleted or already moved by a colleague.
-        if (!_orderRepository.UpdateOrderStatus(Id, newStatus))
+        if (!_orderRepository.UpdateOrderStatus(Id, newStatus, StaffId))
         {
             throw new InvalidOperationException("Ordren er blevet ændret eller slettet i mellemtiden. Opdater skærmen.");
         }

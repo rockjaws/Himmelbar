@@ -16,7 +16,7 @@ public static class OrderHubContract
     /// <summary>Hub method the guest app calls with its token to receive updates about its own orders.</summary>
     public const string JoinGuest = "JoinGuest";
 
-    /// <summary>Hub method the staff app calls with the staff key to receive all orders.</summary>
+    /// <summary>Hub method the staff app calls with the logged-in staff member's token to receive all orders.</summary>
     public const string JoinBar = "JoinBar";
 
     /// <summary>Group containing the bar's order screens.</summary>
@@ -30,8 +30,8 @@ public static class OrderHubContract
 public static class ApiHeaders
 {
     /// <summary>
-    /// Key that separates the staff app from the guest app, so guests cannot call staff endpoints.
-    /// (Real users and roles are "Should Have" in MoSCoW and not part of the MVP.)
+    /// Key that separates the staff app from the guest app, so guests cannot even reach the staff endpoints.
+    /// On top of the key, each staff member logs in and gets a token with their role ("Brugere og roller").
     /// </summary>
     public const string StaffKey = "X-Staff-Key";
 }

@@ -23,9 +23,13 @@ internal static class DatabaseSchema
             phoneNumber     VARCHAR(20)  NOT NULL UNIQUE
         );
 
+        -- phoneNumber was added for "Brugere og roller" (staff log in with mobile number + code).
+        -- It is unique through the index UX_Staff_phoneNumber (created in DatabaseInitializer, because
+        -- older databases get the column through ALTER TABLE, which cannot add UNIQUE).
         CREATE TABLE IF NOT EXISTS Staff (
             id              INTEGER PRIMARY KEY AUTOINCREMENT,
             name            VARCHAR(100) NOT NULL,
+            phoneNumber     VARCHAR(20)  NULL,
             role            VARCHAR(20)  NOT NULL
         );
 
@@ -55,7 +59,10 @@ internal static class DatabaseSchema
             description         VARCHAR(500)  NOT NULL DEFAULT '',
             price               DECIMAL(10,2) NOT NULL CHECK (price >= 0),
             category            VARCHAR(20)   NOT NULL,
-            containsAlcohol     BIT           NOT NULL DEFAULT 0
+            containsAlcohol     BIT           NOT NULL DEFAULT 0,
+            -- isActive was added for "Menukort og priser": hidden products stay in the table, because
+            -- old order lines still refer to them.
+            isActive            BIT           NOT NULL DEFAULT 1
         );
 
         CREATE TABLE IF NOT EXISTS OrderLine (

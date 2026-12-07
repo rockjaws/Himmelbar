@@ -1,4 +1,3 @@
-using Himmelbar.Api.Services;
 using Himmelbar.Logic.Interfaces;
 using Himmelbar.Shared.Dtos;
 
@@ -15,17 +14,16 @@ public static class MenuEndpoints
         products.MapGet("/", GetProducts);
         products.MapGet("/{productId:int}/availability", CheckAvailability);
 
+        // Public: guests can pick their table from a list instead of scanning the QR code,
+        // and staff use the same list to print the QR codes. Tables contain no personal data.
         var tables = app.MapGroup("/api/tables").WithTags("Borde");
+        tables.MapGet("/", GetAllTables);
         tables.MapGet("/{qrCode}", GetTableByQrCode);
-
-        // The list of all tables is only for staff (printing QR codes).
-        var staffTables = app.MapGroup("/api/tables").WithTags("Borde").RequireStaffKey();
-        staffTables.MapGet("/", GetAllTables);
     }
 
-    /// <summary>The whole menu including whether each item is currently available.</summary>
+    /// <summary>The guests' menu: only active (not hidden) products, including whether each is currently available.</summary>
     private static IResult GetProducts(IProductRepository productRepository) =>
-        Results.Ok(productRepository.GetAllProducts().Select(product => product.ToDto()).ToList());
+        Results.Ok(productRepository.GetAllProducts().Where(product => product.IsActive).Select(product => product.ToDto()).ToList());
 
     /// <summary>
     /// Is there stock for the requested quantity? Used by the cart when the guest increases a quantity,

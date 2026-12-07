@@ -1,0 +1,241 @@
+@page "/lager"
+@inject StaffApiClient Api
+@inject StaffSession Session
+
+<PageTitle>Lager – Himmelbar personale</PageTitle>
+
+@* Should Have "Manuel lagerregulering": staff register deliveries, shrinkage/waste and stock counts,
+   so the stock in the system matches reality. Items at or below their minimum are highlighted. *@
+@if (!_isReady)
+{
+    <p class="hint">Henter...</p>
+}
+else if (!_hasAccess)
+{
+    <NoAccess />
+}
+else
+{
+    <div class="overview-header">
+        <h1>Lager</h1>
+        <button class="btn btn-secondary" @onclick="LoadAsync" disabled="@_isBusy">Opdater</button>
+    </div>
+
+    <p class="hint">
+        Skriv en mængde og vælg: <strong>+ Levering</strong> lægger til, <strong>− Svind/spild</strong> trækker fra,
+        og <strong>= Optælling</strong> sætter beholdningen til det, der står på hylden.
+    </p>
+
+    <ErrorMessage Message="@_error" />
+    @if (_message is not null)
+    {
+        <div class="notice notice-success" role="status">@_message</div>
+    }
+
+    @if (_stock is not null)
+    {
+        <h2>Ingredienser</h2>
+        <table class="stock-table">
+            <thead>
+                <tr><th>Ingrediens</th><th>Beholdning</th><th>Minimum</th><th>Registrér</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var ingredient in _stock.Ingredients)
+                {
+                    var key = $"i{ingredient.Id}";
+                    <tr class="@(ingredient.IsLow ? "low" : "")">
+                        <td>
+                            @ingredient.Name
+                            @if (ingredient.IsLow)
+                            {
+                                <span class="low-badge">Lav</span>
+                            }
+                        </td>
+                        <td class="number">@Format(ingredient.StockQuantity) @ingredient.Unit</td>
+                        <td class="number">@Format(ingredient.MinimumThreshold) @ingredient.Unit</td>
+                        <td>
+                            <AdjustControls Key="@key" Quantities="_quantities" IsBusy="_isBusy" Unit="@ingredient.Unit"
+                                            OnAdjust="type => AdjustIngredientAsync(ingredient, type)" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        <h2>Stykvarer (øl, vin og snacks)</h2>
+        <table class="stock-table">
+            <thead>
+                <tr><th>Vare</th><th>Beholdning</th><th>Minimum</th><th>Registrér</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var item in _stock.UnitItems.OrderBy(item => item.Category).ThenBy(item => item.Name))
+                {
+                    var key = $"u{item.ProductId}";
+                    <tr class="@(item.IsLow ? "low" : "")">
+                        <td>
+                            @item.Name <span class="hint">(@DanishText.For(item.Category))</span>
+                            @if (item.IsLow)
+                            {
+                                <span class="low-badge">Lav</span>
+                            }
+                            @if (!item.IsActive)
+                            {
+                                <span class="hidden-badge">Skjult</span>
+                            }
+                        </td>
+                        <td class="number">@item.StockQuantity stk.</td>
+                        <td class="number">@item.MinimumThreshold stk.</td>
+                        <td>
+                            <AdjustControls Key="@key" Quantities="_quantities" IsBusy="_isBusy" Unit="stk."
+                                            OnAdjust="type => AdjustUnitItemAsync(item, type)" />
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+
+        @if (StaffPermissions.CanManageMenu(Session.Staff!.Role))
+        {
+            @* New ingredients are part of building the menu, so only the owner can add them. *@
+            <h2>Ny ingrediens</h2>
+            <form class="inline-form" @onsubmit="CreateIngredientAsync" @onsubmit:preventDefault>
+                <label class="field"><span>Navn</span><input @bind="_newName" maxlength="100" required /></label>
+                <label class="field small"><span>Enhed</span><input @bind="_newUnit" maxlength="20" placeholder="cl" required /></label>
+                <label class="field small"><span>Beholdning</span><input type="number" min="0" step="0.01" @bind="_newStock" /></label>
+                <label class="field small"><span>Minimum</span><input type="number" min="0" step="0.01" @bind="_newMinimum" /></label>
+                <button class="btn btn-primary" type="submit" disabled="@_isBusy">Tilføj ingrediens</button>
+            </form>
+        }
+    }
+}
+
+@code {
+    private StockOverviewDto? _stock;
+    private readonly Dictionary<string, decimal?> _quantities = new();
+    private string? _error;
+    private string? _message;
+    private bool _isReady;
+    private bool _hasAccess;
+    private bool _isBusy;
+
+    private string _newName = string.Empty;
+    private string _newUnit = "cl";
+    private decimal _newStock;
+    private decimal _newMinimum;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _hasAccess = await Session.RequireAccessAsync(StaffPermissions.CanAdjustStock);
+        _isReady = Session.IsSignedIn;
+        if (_hasAccess)
+        {
+            await LoadAsync();
+        }
+    }
+
+    private async Task LoadAsync()
+    {
+        var result = await Api.GetStockAsync();
+        if (result.IsSuccess)
+        {
+            _stock = result.Value;
+        }
+        else
+        {
+            _error = result.ErrorMessage;
+        }
+    }
+
+    private async Task AdjustIngredientAsync(IngredientStockDto ingredient, StockAdjustmentType type)
+    {
+        if (ReadQuantity($"i{ingredient.Id}", type) is not { } quantity)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        var result = await Api.AdjustIngredientAsync(ingredient.Id, new StockAdjustmentRequest(type, quantity));
+        _isBusy = false;
+
+        if (Handle(result, $"i{ingredient.Id}", ingredient.Name, type))
+        {
+            var updated = result.Value!;
+            _stock = _stock! with { Ingredients = _stock.Ingredients.Select(i => i.Id == updated.Id ? updated : i).ToList() };
+        }
+    }
+
+    private async Task AdjustUnitItemAsync(UnitItemStockDto item, StockAdjustmentType type)
+    {
+        if (ReadQuantity($"u{item.ProductId}", type) is not { } quantity)
+        {
+            return;
+        }
+
+        _isBusy = true;
+        var result = await Api.AdjustUnitItemAsync(item.ProductId, new StockAdjustmentRequest(type, quantity));
+        _isBusy = false;
+
+        if (Handle(result, $"u{item.ProductId}", item.Name, type))
+        {
+            var updated = result.Value!;
+            _stock = _stock! with { UnitItems = _stock.UnitItems.Select(i => i.ProductId == updated.ProductId ? updated : i).ToList() };
+        }
+    }
+
+    private async Task CreateIngredientAsync()
+    {
+        _error = null;
+        _message = null;
+        _isBusy = true;
+        var result = await Api.CreateIngredientAsync(new CreateIngredientRequest(_newName, _newUnit, _newStock, _newMinimum));
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _message = $"{result.Value!.Name} er tilføjet. Den kan nu bruges i opskrifter på menukortet.";
+        _newName = string.Empty;
+        _newStock = 0;
+        _newMinimum = 0;
+        await LoadAsync();
+    }
+
+    // Reads the quantity typed for a row. Deliveries and waste need more than 0; a count may be 0.
+    private decimal? ReadQuantity(string key, StockAdjustmentType type)
+    {
+        _error = null;
+        _message = null;
+        var quantity = _quantities.GetValueOrDefault(key);
+
+        if (quantity is null || quantity < 0 || (quantity == 0 && type != StockAdjustmentType.Count))
+        {
+            _error = "Skriv en mængde større end 0 (ved optælling må den være 0).";
+            return null;
+        }
+
+        return quantity;
+    }
+
+    private bool Handle<T>(ApiResult<T> result, string key, string name, StockAdjustmentType type)
+    {
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return false;
+        }
+
+        _quantities[key] = null;
+        _message = type switch
+        {
+            StockAdjustmentType.Delivery => $"Levering af {name} er registreret.",
+            StockAdjustmentType.Waste => $"Svind/spild af {name} er registreret.",
+            _ => $"Optælling af {name} er registreret."
+        };
+        return true;
+    }
+
+    private static string Format(decimal value) => value.ToString("0.##", DanishText.Culture);
+}

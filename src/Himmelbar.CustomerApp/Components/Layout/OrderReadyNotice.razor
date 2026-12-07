@@ -1,0 +1,95 @@
+@implements IDisposable
+@inject GuestSession Session
+@inject OrderStatusListener StatusListener
+@inject IJSRuntime JS
+
+@* Should Have "Besked ved klar ordre": when staff mark an order as ready, the guest gets a clear message
+   on whichever page they are on, and the phone vibrates where supported. The message comes from the API's
+   GuestNotifier (Observer pattern) through OrderStatusListener. *@
+@foreach (var order in _readyOrders)
+{
+    <div class="ready-notice" role="alert">
+        <div>
+            <strong>Din ordre #@order.OrderNumber er klar!</strong>
+            <span>Personalet bringer den til Bord @order.TableNumber · @DanishText.For(order.TableArea).</span>
+        </div>
+        <button class="ready-dismiss" @onclick="() => Dismiss(order)" aria-label="Luk besked">✕</button>
+    </div>
+}
+
+@code {
+    private readonly List<OrderDto> _readyOrders = new();
+    private string? _listeningToken;
+
+    protected override async Task OnInitializedAsync()
+    {
+        // The static error page also uses the layout; browser storage and SignalR need interactivity.
+        if (!RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        StatusListener.OrderUpdated += OnOrderUpdated;
+        Session.Changed += OnSessionChanged;
+        await Session.EnsureLoadedAsync();
+        await StartListeningAsync();
+    }
+
+    // Start listening as soon as the guest logs in (the layout is created before that).
+    private void OnSessionChanged() => _ = InvokeAsync(StartListeningAsync);
+
+    private async Task StartListeningAsync()
+    {
+        if (Session.IsSignedIn && Session.Token != _listeningToken)
+        {
+            _listeningToken = Session.Token;
+            await StatusListener.StartAsync(Session.Token!);
+        }
+        else if (!Session.IsSignedIn)
+        {
+            _listeningToken = null;
+            _readyOrders.Clear();
+        }
+    }
+
+    private void OnOrderUpdated(OrderDto order)
+    {
+        if (order.Status != OrderStatus.Ready)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(async () =>
+        {
+            if (_readyOrders.All(ready => ready.Id != order.Id))
+            {
+                _readyOrders.Add(order);
+                StateHasChanged();
+                await VibrateAsync();
+            }
+        });
+    }
+
+    private async Task VibrateAsync()
+    {
+        try
+        {
+            // Not every phone supports vibration (e.g. iPhone), so failures are ignored.
+            await JS.InvokeVoidAsync("navigator.vibrate", new[] { 200, 100, 200 });
+        }
+        catch (JSException)
+        {
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+    }
+
+    private void Dismiss(OrderDto order) => _readyOrders.RemoveAll(ready => ready.Id == order.Id);
+
+    public void Dispose()
+    {
+        StatusListener.OrderUpdated -= OnOrderUpdated;
+        Session.Changed -= OnSessionChanged;
+    }
+}
