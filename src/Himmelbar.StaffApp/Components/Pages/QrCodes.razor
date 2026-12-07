@@ -1,0 +1,65 @@
+@page "/qr-koder"
+@inject StaffApiClient Api
+@inject QrCodeService QrCodeGenerator
+
+<PageTitle>QR-koder – Himmelbar personale</PageTitle>
+
+@* QR codes for the tables (wireframe "QR-Kode Scan"). Each code opens the guest app with the table
+   already chosen, e.g. /menu?table=terrace-04. The page can be printed and the codes placed on the tables. *@
+<div class="overview-header no-print">
+    <h1>QR-koder til bordene</h1>
+    <button class="btn btn-primary" onclick="window.print()">Udskriv</button>
+</div>
+
+<p class="hint no-print">
+    Koderne peger på gæsteappen på <code>@QrCodeGenerator.GetTableUrl("...")</code>.
+    Adressen ændres under <code>CustomerApp:PublicUrl</code> i appsettings.json, så gæsternes telefoner kan nå den.
+</p>
+
+@if (_error is not null)
+{
+    <div class="notice notice-error" role="alert">@_error</div>
+}
+else if (_tables is null)
+{
+    <p>Henter borde...</p>
+}
+else
+{
+    @foreach (var area in _tables.GroupBy(table => table.Area))
+    {
+        <h2>@DanishText.For(area.Key)</h2>
+        <div class="qr-grid">
+            @foreach (var table in area)
+            {
+                var url = QrCodeGenerator.GetTableUrl(table.QrCode);
+                <figure class="qr-card">
+                    <img src="@QrCodeGenerator.GetQrCodeImage(url)" alt="QR-kode til bord @table.TableNumber" />
+                    <figcaption>
+                        <strong>Bord @table.TableNumber</strong>
+                        <span>@DanishText.For(table.Area) · @table.SeatCount pladser</span>
+                        <small>Scan for at bestille</small>
+                    </figcaption>
+                </figure>
+            }
+        </div>
+    }
+}
+
+@code {
+    private List<TableDto>? _tables;
+    private string? _error;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var result = await Api.GetTablesAsync();
+        if (result.IsSuccess)
+        {
+            _tables = result.Value;
+        }
+        else
+        {
+            _error = result.ErrorMessage;
+        }
+    }
+}

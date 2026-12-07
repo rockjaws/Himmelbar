@@ -1,0 +1,84 @@
+@page "/ordre/{OrderId:int}"
+@implements IDisposable
+@inject GuestSession Session
+@inject HimmelbarApiClient Api
+@inject OrderStatusListener StatusListener
+@inject NavigationManager Navigation
+
+<PageTitle>Ordre – Himmelbar</PageTitle>
+
+@* Wireframe "Bestilling", right screen: order number, the table it is delivered to and the total
+   (Nielsen: Visibility of system status, Recognition rather than recall). The status updates live. *@
+<section class="screen">
+    <ErrorMessage Message="@_error" />
+
+    @if (_order is not null)
+    {
+        <div class="confirmation">
+            <p class="eyebrow">Tak for din bestilling!</p>
+            <h1>Ordre #@_order.OrderNumber</h1>
+            <p class="lead">Bestilt til Bord #@_order.TableNumber · @DanishText.For(_order.TableArea)</p>
+        </div>
+
+        <OrderStatusTracker Status="_order.Status" />
+
+        <OrderLinesView Order="_order" />
+
+        @if (_order.IsIdCheckRequired)
+        {
+            <p class="hint">Din bestilling indeholder alkohol. Hav ID klar, når personalet serverer.</p>
+        }
+
+        <div class="button-column">
+            <a class="btn btn-primary btn-block" href="/menu">Bestil mere</a>
+            <a class="btn btn-secondary btn-block" href="/profil">Se mine bestillinger</a>
+        </div>
+    }
+</section>
+
+@code {
+    [Parameter]
+    public int OrderId { get; set; }
+
+    private OrderDto? _order;
+    private string? _error;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Session.EnsureLoadedAsync();
+        if (!Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/velkommen");
+            return;
+        }
+
+        var result = await Api.GetOrderAsync(Session.Token!, OrderId);
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _order = result.Value;
+
+        StatusListener.OrderUpdated += OnOrderUpdated;
+        await StatusListener.StartAsync(Session.Token!);
+    }
+
+    // Called by the SignalR connection (GuestNotifier) - possibly on another thread, hence InvokeAsync.
+    private void OnOrderUpdated(OrderDto order)
+    {
+        if (order.Id != OrderId)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            _order = order;
+            StateHasChanged();
+        });
+    }
+
+    public void Dispose() => StatusListener.OrderUpdated -= OnOrderUpdated;
+}

@@ -1,0 +1,67 @@
+@page "/menu"
+@inject GuestSession Session
+@inject NavigationManager Navigation
+
+<PageTitle>Menukort – Himmelbar</PageTitle>
+
+@* Entry point from the QR code on the table: /menu?table=terrace-04 (wireframe "QR-Kode Scan").
+   The table and area are registered automatically, so the guest never types a table number
+   (Nielsen: Error prevention). Then the categories from the wireframe "Ordrebestilling" are shown. *@
+@if (_isLoaded)
+{
+    <section class="screen">
+        <h1>Menukort</h1>
+
+        <ErrorMessage Message="@_tableError" />
+
+        @if (Session.Table is null)
+        {
+            <div class="notice notice-info" role="status">Scan QR-koden på dit bord for at kunne bestille.</div>
+        }
+        else if (!Session.Table.IsOpen)
+        {
+            <div class="notice notice-error" role="alert">Der kan ikke bestilles til dette bord lige nu. Spørg personalet.</div>
+        }
+
+        <nav class="category-list" aria-label="Kategorier">
+            @foreach (var category in MenuCategories.All)
+            {
+                <a class="category-card" href="/menu/@category.Slug">
+                    <span class="category-title">@category.Title</span>
+                    <span class="category-description">@category.Description</span>
+                </a>
+            }
+        </nav>
+    </section>
+}
+
+@code {
+    [SupplyParameterFromQuery(Name = "table")]
+    public string? TableQrCode { get; set; }
+
+    private bool _isLoaded;
+    private string? _tableError;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+
+        // The table is remembered before the login check, so a new guest returns to the right table after creating a profile.
+        if (!string.IsNullOrWhiteSpace(TableQrCode))
+        {
+            var result = await Session.SelectTableAsync(TableQrCode);
+            if (!result.IsSuccess)
+            {
+                _tableError = result.ErrorMessage;
+            }
+        }
+
+        if (!Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/velkommen");
+            return;
+        }
+
+        _isLoaded = true;
+    }
+}

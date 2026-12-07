@@ -1,0 +1,157 @@
+@page "/kurv"
+@inject GuestSession Session
+@inject HimmelbarApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Kurv – Himmelbar</PageTitle>
+
+@* Wireframe "Bestilling", left screen: the chosen drinks with quantity and price, where the guest can
+   remove items, change quantities and write a note to the bar (Nielsen: User control and freedom),
+   and a clear "Bestil" button (Nielsen: Aesthetic and minimalist design). *@
+<section class="screen">
+    <a class="back-link" href="/menu">← Fortsæt med at bestille</a>
+    <h1>Din kurv</h1>
+
+    @if (Session.Cart.IsEmpty)
+    {
+        <p class="lead">Din kurv er tom.</p>
+        <a class="btn btn-primary" href="/menu">Se menukortet</a>
+    }
+    else
+    {
+        <ul class="cart-list">
+            @foreach (var line in Session.Cart.Lines)
+            {
+                <li class="cart-line">
+                    <div class="cart-line-top">
+                        <div>
+                            <h2>@line.Product.Name</h2>
+                            <span class="hint">@DanishText.Price(line.Product.Price) pr. stk.</span>
+                        </div>
+                        <strong>@DanishText.Price(line.Product.Price * line.Quantity)</strong>
+                    </div>
+
+                    <div class="cart-line-controls">
+                        <div class="stepper" role="group" aria-label="Antal @line.Product.Name">
+                            <button @onclick="() => ChangeQuantityAsync(line, -1)" disabled="@_isBusy" aria-label="Færre">−</button>
+                            <span aria-live="polite">@line.Quantity</span>
+                            <button @onclick="() => ChangeQuantityAsync(line, 1)" disabled="@_isBusy" aria-label="Flere">+</button>
+                        </div>
+                        <button class="btn btn-link danger" @onclick="() => RemoveAsync(line)" disabled="@_isBusy">Fjern</button>
+                    </div>
+
+                    <label class="field compact">
+                        <span>Besked til baren (valgfri)</span>
+                        <input type="text" value="@line.BarNote" maxlength="@Cart.MaxNoteLength" placeholder="Fx uden is"
+                               @onchange="e => SetNoteAsync(line, e.Value?.ToString())" />
+                    </label>
+                </li>
+            }
+        </ul>
+
+        <p class="order-total"><span>I alt</span><strong>@DanishText.Price(Session.Cart.Total)</strong></p>
+
+        @if (Session.Cart.ContainsAlcohol)
+        {
+            <p class="hint">Din bestilling indeholder alkohol. Personalet kan bede dig vise ID ved servering.</p>
+        }
+
+        @if (Session.Table is null)
+        {
+            <div class="notice notice-info" role="status">Scan QR-koden på dit bord, før du bestiller.</div>
+        }
+        else
+        {
+            <p class="deliver-to">Leveres til <strong>Bord @Session.Table.TableNumber · @DanishText.For(Session.Table.Area)</strong></p>
+        }
+
+        <ErrorMessage Message="@_error" />
+
+        @* Disabled when the cart is empty or no table is chosen (Nielsen: Error prevention). *@
+        <button class="btn btn-primary btn-block btn-large" @onclick="PlaceOrderAsync"
+                disabled="@(_isBusy || Session.Table is null || !Session.Table.IsOpen)">
+            @(_isBusy ? "Sender bestilling..." : "Bestil")
+        </button>
+    }
+</section>
+
+@code {
+    private string? _error;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+        if (!Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/velkommen");
+        }
+    }
+
+    private async Task ChangeQuantityAsync(CartLine line, int change)
+    {
+        _error = null;
+        var newQuantity = line.Quantity + change;
+
+        if (change > 0)
+        {
+            if (newQuantity > Cart.MaxQuantityPerLine)
+            {
+                _error = $"Du kan højst bestille {Cart.MaxQuantityPerLine} stk. af samme vare ad gangen.";
+                return;
+            }
+
+            // Only allow more if there is stock for it (Nielsen: Error prevention).
+            _isBusy = true;
+            var availability = await Api.CheckAvailabilityAsync(line.Product.Id, newQuantity);
+            _isBusy = false;
+
+            if (!availability.IsSuccess)
+            {
+                _error = availability.ErrorMessage;
+                return;
+            }
+
+            if (!availability.Value!.IsAvailable)
+            {
+                _error = $"Der er desværre ikke flere {line.Product.Name} på lager.";
+                return;
+            }
+        }
+
+        await Session.UpdateCartAsync(cart => cart.SetQuantity(line.Product.Id, newQuantity));
+    }
+
+    private Task RemoveAsync(CartLine line) => Session.UpdateCartAsync(cart => cart.Remove(line.Product.Id));
+
+    private Task SetNoteAsync(CartLine line, string? note) => Session.UpdateCartAsync(cart => cart.SetNote(line.Product.Id, note));
+
+    /// <summary>Sends the cart as an order (use case 3 / sequence diagram 2).</summary>
+    private async Task PlaceOrderAsync()
+    {
+        if (Session.Table is null || Session.Token is null || Session.Cart.IsEmpty)
+        {
+            return;
+        }
+
+        _error = null;
+        _isBusy = true;
+
+        var request = new PlaceOrderRequest(
+            Session.Table.QrCode,
+            Session.Cart.Lines.Select(line => new OrderLineRequest(line.Product.Id, line.Quantity, BarNote: line.BarNote)).ToList());
+
+        var result = await Api.PlaceOrderAsync(Session.Token, request);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            // E.g. an ingredient sold out while the guest was ordering - the cart is kept so it can be adjusted.
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        await Session.UpdateCartAsync(cart => cart.Clear());
+        Navigation.NavigateTo($"/ordre/{result.Value!.Id}");
+    }
+}

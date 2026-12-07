@@ -1,0 +1,210 @@
+@page "/opret"
+@inject GuestSession Session
+@inject HimmelbarApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>@(_isLogin ? "Log ind" : "Opret bruger") – Himmelbar</PageTitle>
+
+@* Wireframe "Alders Bekræftelse og oprettelse af brugerprofil", screens 2 and 3:
+   "Opret bruger med mobil nr." (+45 and "Send kode") → "Indtast kode" → "Opret".
+   The same page is used for logging in to an existing profile. *@
+<section class="screen">
+    <h1>@(_isLogin ? "Log ind med mobil nr." : "Opret bruger med mobil nr.")</h1>
+
+    @if (_step == Step.Phone)
+    {
+        <form class="form" @onsubmit="SendCodeAsync" @onsubmit:preventDefault>
+            @if (!_isLogin)
+            {
+                <label class="field">
+                    <span>Navn</span>
+                    <input type="text" @bind="_name" @bind:event="oninput" autocomplete="given-name" maxlength="100" required />
+                </label>
+            }
+
+            <label class="field">
+                <span>Mobilnummer</span>
+                @* Fixed country code and placeholder show the expected format (Nielsen: Error prevention). *@
+                <span class="phone-input">
+                    <span class="country-code">+45</span>
+                    <input type="tel" inputmode="numeric" @bind="_phoneDigits" @bind:event="oninput" placeholder="12345678"
+                           autocomplete="tel-national" maxlength="8" pattern="[0-9]{8}" required />
+                </span>
+            </label>
+
+            <ErrorMessage Message="@_error" />
+
+            <button class="btn btn-primary btn-block" type="submit" disabled="@_isBusy">
+                @(_isBusy ? "Sender..." : "Send kode")
+            </button>
+        </form>
+    }
+    else
+    {
+        <form class="form" @onsubmit="SubmitCodeAsync" @onsubmit:preventDefault>
+            @* Nielsen: Visibility of system status - the new screen shows that the code has been sent. *@
+            <p>Vi har sendt en kode til <strong>+45 @_phoneDigits</strong>.</p>
+
+            @if (_simulatedCode is not null)
+            {
+                <div class="notice notice-info" role="status">
+                    SMS-afsendelse er simuleret i denne version. Din kode er <strong class="code">@_simulatedCode</strong>
+                </div>
+            }
+
+            <label class="field">
+                <span>Indtast kode</span>
+                <input type="text" inputmode="numeric" @bind="_code" @bind:event="oninput" placeholder="12345"
+                       autocomplete="one-time-code" maxlength="5" pattern="[0-9]{5}" required />
+            </label>
+
+            <ErrorMessage Message="@_error" />
+
+            <button class="btn btn-primary btn-block" type="submit" disabled="@_isBusy">
+                @if (_isBusy)
+                {
+                    <span>Vent venligst...</span>
+                }
+                else
+                {
+                    <span>@(_isLogin ? "Log ind" : "Opret")</span>
+                }
+            </button>
+
+            @* Nielsen: User control and freedom / Help and documentation. *@
+            <div class="link-row">
+                <button class="btn btn-link" type="button" @onclick="ChangeNumber">Ret nummer</button>
+                <button class="btn btn-link" type="button" @onclick="SendCodeAsync" disabled="@_isBusy">Send ny kode</button>
+            </div>
+        </form>
+    }
+
+    <p class="hint switch-mode">
+        @if (_isLogin)
+        {
+            <span>Ny gæst? <a href="/velkommen">Opret en profil</a></span>
+        }
+        else
+        {
+            <span>Har du allerede en profil? <button class="btn btn-link inline" @onclick="SwitchToLogin">Log ind</button></span>
+        }
+    </p>
+</section>
+
+@code {
+    private enum Step { Phone, Code }
+
+    [SupplyParameterFromQuery(Name = "login")]
+    public bool? LoginMode { get; set; }
+
+    private bool _isLogin;
+    private Step _step = Step.Phone;
+    private string _name = string.Empty;
+    private string _phoneDigits = string.Empty;
+    private string _code = string.Empty;
+    private string? _simulatedCode;
+    private string? _error;
+    private bool _isBusy;
+
+    // The API expects the number in the format +45XXXXXXXX.
+    private string PhoneNumber => "+45" + _phoneDigits.Trim();
+
+    protected override async Task OnInitializedAsync()
+    {
+        _isLogin = LoginMode == true;
+        await Session.EnsureLoadedAsync();
+
+        if (Session.IsSignedIn)
+        {
+            NavigateAfterSignIn();
+            return;
+        }
+
+        // A new profile may only be created after "Ja" to 18+ (sequence diagram 1).
+        if (!_isLogin && !Session.HasConfirmedAge)
+        {
+            Navigation.NavigateTo("/velkommen");
+        }
+    }
+
+    private async Task SendCodeAsync()
+    {
+        _error = null;
+
+        if (!_isLogin && string.IsNullOrWhiteSpace(_name))
+        {
+            _error = "Indtast dit navn.";
+            return;
+        }
+
+        if (_phoneDigits.Trim().Length != 8 || !_phoneDigits.Trim().All(char.IsDigit))
+        {
+            _error = "Indtast et mobilnummer på 8 cifre.";
+            return;
+        }
+
+        _isBusy = true;
+        var result = await Api.RequestLoginCodeAsync(PhoneNumber);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _simulatedCode = result.Value!.SimulatedCode;
+        _code = string.Empty;
+        _step = Step.Code;
+    }
+
+    private async Task SubmitCodeAsync()
+    {
+        _error = null;
+
+        if (_code.Trim().Length != 5)
+        {
+            _error = "Koden består af 5 cifre.";
+            return;
+        }
+
+        _isBusy = true;
+        var result = _isLogin
+            ? await Api.LoginAsync(new LoginRequest(PhoneNumber, _code.Trim()))
+            : await Api.CreateProfileAsync(new CreateProfileRequest(_name.Trim(), PhoneNumber, _code.Trim(), Session.HasConfirmedAge));
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+
+            // The number is already registered: the code is used up, so go back and let the guest log in instead.
+            if (!_isLogin && result.StatusCode == System.Net.HttpStatusCode.Conflict)
+            {
+                _isLogin = true;
+                _step = Step.Phone;
+            }
+
+            return;
+        }
+
+        await Session.SignInAsync(result.Value!);
+        NavigateAfterSignIn();
+    }
+
+    private void ChangeNumber()
+    {
+        _error = null;
+        _simulatedCode = null;
+        _step = Step.Phone;
+    }
+
+    private void SwitchToLogin()
+    {
+        _isLogin = true;
+        _error = null;
+        _step = Step.Phone;
+    }
+
+    private void NavigateAfterSignIn() => Navigation.NavigateTo(Session.Table is null ? "/" : "/menu");
+}

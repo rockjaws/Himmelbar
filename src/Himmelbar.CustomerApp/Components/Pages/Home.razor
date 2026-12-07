@@ -1,7 +1,42 @@
-﻿@page "/"
+@page "/"
+@inject GuestSession Session
+@inject NavigationManager Navigation
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Himmelbar</PageTitle>
 
-<h1>Hello, world!</h1>
+@* Wireframe "QR-Kode Scan": a guest normally arrives through the QR code on the table
+   (/menu?table=...). This page is only shown if the app is opened without a table. *@
+@if (_isLoaded)
+{
+    <section class="screen center">
+        <h1 class="brand-title">Himmelbar</h1>
+        <div class="qr-illustration" aria-hidden="true">
+            <svg viewBox="0 0 64 64"><path d="M6 6h18v18H6zM40 6h18v18H40zM6 40h18v18H6z" fill="none" stroke="currentColor" stroke-width="4" /><path d="M12 12h6v6h-6zM46 12h6v6h-6zM12 46h6v6h-6zM36 36h6v6h-6zM46 40h6v6h-6zM40 50h6v8h-6zM52 52h6v6h-6z" fill="currentColor" /></svg>
+        </div>
+        <p class="lead">Scan QR-koden på dit bord for at se menukortet og bestille direkte til bordet.</p>
+        <a class="btn btn-secondary" href="/profil">Min profil og tidligere bestillinger</a>
+    </section>
+}
 
-Welcome to your new app.
+@code {
+    private bool _isLoaded;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+
+        if (!Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/velkommen");
+            return;
+        }
+
+        if (Session.Table is not null)
+        {
+            Navigation.NavigateTo("/menu");
+            return;
+        }
+
+        _isLoaded = true;
+    }
+}

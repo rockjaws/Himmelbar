@@ -1,0 +1,27 @@
+@* The lines of an order with quantity, price and notes, followed by the total. *@
+<ul class="order-lines">
+    @foreach (var line in Order.Lines)
+    {
+        <li>
+            <span class="line-quantity">@line.Quantity ×</span>
+            <span class="line-name">
+                @line.ProductName
+                @if (!string.IsNullOrEmpty(line.Customization))
+                {
+                    <small class="line-note">Tilpasning: @line.Customization</small>
+                }
+                @if (!string.IsNullOrEmpty(line.BarNote))
+                {
+                    <small class="line-note">Besked: @line.BarNote</small>
+                }
+            </span>
+            <span class="line-price">@DanishText.Price(line.LinePrice)</span>
+        </li>
+    }
+</ul>
+<p class="order-total"><span>I alt</span><strong>@DanishText.Price(Order.TotalPrice)</strong></p>
+
+@code {
+    [Parameter, EditorRequired]
+    public OrderDto Order { get; set; } = default!;
+}

@@ -1,0 +1,50 @@
+@implements IDisposable
+@inject GuestSession Session
+
+@* Always-visible top bar. Shows the registered table so the guest never has to remember it
+   (Nielsen: Recognition rather than recall), and the cart with a count badge
+   (Nielsen: Visibility of system status, Consistency and standards). *@
+<header class="top-bar">
+    <a class="brand" href="/menu">Himmelbar</a>
+
+    @if (Session.Table is not null)
+    {
+        <span class="table-chip" title="Din bestilling leveres til dette bord">
+            Bord @Session.Table.TableNumber · @DanishText.For(Session.Table.Area)
+        </span>
+    }
+
+    @if (Session.IsSignedIn)
+    {
+        <nav class="top-actions">
+            <a class="icon-button" href="/kurv" aria-label="Kurv, @Session.Cart.ItemCount varer">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a2 2 0 1 0 0 4 2 2 0 0 0 0-4Zm10 0a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM3 2h2.3l3.1 11.2a2 2 0 0 0 1.9 1.5h7.6a2 2 0 0 0 1.9-1.4L22 7H7.2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></svg>
+                @if (Session.Cart.ItemCount > 0)
+                {
+                    <span class="badge">@Session.Cart.ItemCount</span>
+                }
+            </a>
+            <a class="icon-button" href="/profil" aria-label="Min profil">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2" /><path d="M4 21c0-4 4-6 8-6s8 2 8 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" /></svg>
+            </a>
+        </nav>
+    }
+</header>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        // The static error page also uses this layout. Browser storage is only reachable when interactive.
+        if (!RendererInfo.IsInteractive)
+        {
+            return;
+        }
+
+        Session.Changed += OnSessionChanged;
+        await Session.EnsureLoadedAsync();
+    }
+
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    public void Dispose() => Session.Changed -= OnSessionChanged;
+}
