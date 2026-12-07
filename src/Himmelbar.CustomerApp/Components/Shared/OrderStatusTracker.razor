@@ -1,0 +1,17 @@
+@* Shows how far the order has come: Modtaget → Under tilberedning → Klar til servering → Leveret.
+   Updates live when GuestNotifier sends a new status (Nielsen: Visibility of system status). *@
+<ol class="status-tracker" aria-label="Ordrestatus">
+    @foreach (var status in Enum.GetValues<OrderStatus>())
+    {
+        var state = status < Status ? "done" : status == Status ? "current" : "todo";
+        <li class="status-step @state" aria-current="@(status == Status ? "step" : null)">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>@DanishText.For(status)</span>
+        </li>
+    }
+</ol>
+
+@code {
+    [Parameter, EditorRequired]
+    public OrderStatus Status { get; set; }
+}

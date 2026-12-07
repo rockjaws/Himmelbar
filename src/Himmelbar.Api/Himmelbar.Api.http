@@ -1,6 +1,38 @@
 @Himmelbar.Api_HostAddress = http://localhost:5097
+@StaffKey = himmelbar-personale-dev
 
-GET {{Himmelbar.Api_HostAddress}}/weatherforecast/
-Accept: application/json
+### Menu
+GET {{Himmelbar.Api_HostAddress}}/api/products
 
-###
+### Look up a table from its QR code
+GET {{Himmelbar.Api_HostAddress}}/api/tables/terrace-04
+
+### Request a login code (SMS is simulated - the code is returned and written to the log)
+POST {{Himmelbar.Api_HostAddress}}/api/guests/login-code
+Content-Type: application/json
+
+{ "phoneNumber": "+4512345678" }
+
+### Create profile (replace the code with the one from the previous request)
+POST {{Himmelbar.Api_HostAddress}}/api/guests
+Content-Type: application/json
+
+{ "name": "Test Gæst", "phoneNumber": "+4512345678", "code": "00000", "isOver18": true }
+
+### Place an order (replace the token with the one from the previous response)
+POST {{Himmelbar.Api_HostAddress}}/api/orders
+Content-Type: application/json
+Authorization: Bearer TOKEN
+
+{ "qrCode": "terrace-04", "lines": [ { "productId": 1, "quantity": 2, "barNote": "Ekstra is" } ] }
+
+### Staff: active orders
+GET {{Himmelbar.Api_HostAddress}}/api/orders/active
+X-Staff-Key: {{StaffKey}}
+
+### Staff: move an order to "Ready"
+PUT {{Himmelbar.Api_HostAddress}}/api/orders/1/status
+Content-Type: application/json
+X-Staff-Key: {{StaffKey}}
+
+{ "newStatus": "Ready" }

@@ -1,7 +1,207 @@
-﻿@page "/"
+@page "/"
+@implements IAsyncDisposable
+@inject StaffApiClient Api
+@inject BarDisplayListener Listener
 
-<PageTitle>Home</PageTitle>
+<PageTitle>Ordreoverblik – Himmelbar personale</PageTitle>
 
-<h1>Hello, world!</h1>
+@* The bar's order screen ("Personale (Barskærm)" in the architecture diagram).
+   New orders arrive live through BarDisplayNotifier (sequence diagram 2), and staff move the orders
+   forward through the statuses (sequence diagram 3). Each card shows table number, indoor/rooftop,
+   time and notes, and is flagged when ID must be checked when serving. *@
+<div class="overview-header">
+    <h1>Ordreoverblik</h1>
+    <span class="connection @(_isConnected ? "online" : "offline")" role="status">
+        @(_isConnected ? "● Live" : "● Ingen live-forbindelse")
+    </span>
+    <button class="btn btn-secondary" @onclick="LoadAsync" disabled="@_isLoading">Opdater</button>
+</div>
 
-Welcome to your new app.
+@if (_error is not null)
+{
+    <div class="notice notice-error" role="alert">
+        @_error
+        <button class="btn-link" @onclick="() => _error = null">Luk</button>
+    </div>
+}
+
+<div class="board">
+    @foreach (var column in Columns)
+    {
+        var orders = _orders.Values.Where(order => order.Status == column.Status).OrderBy(order => order.CreatedAt).ToList();
+        <section class="board-column" aria-label="@column.Title">
+            <h2>@column.Title <span class="count">@orders.Count</span></h2>
+
+            @if (orders.Count == 0)
+            {
+                <p class="empty">Ingen ordrer</p>
+            }
+
+            @foreach (var order in orders)
+            {
+                <article class="order-card status-@order.Status.ToString().ToLowerInvariant()">
+                    <header class="order-card-header">
+                        <strong class="order-number">#@order.OrderNumber</strong>
+                        <span class="order-time">@DanishText.Time(order.CreatedAt) · @MinutesAgo(order.CreatedAt)</span>
+                    </header>
+
+                    <p class="order-table">Bord @order.TableNumber · @DanishText.For(order.TableArea)</p>
+
+                    @if (order.IsIdCheckRequired)
+                    {
+                        <p class="id-check">Tjek ID ved servering (18+)</p>
+                    }
+
+                    <ul class="order-lines">
+                        @foreach (var line in order.Lines)
+                        {
+                            <li>
+                                <span class="qty">@line.Quantity ×</span>
+                                <span>
+                                    @line.ProductName
+                                    @if (!string.IsNullOrEmpty(line.Customization))
+                                    {
+                                        <small class="note">Tilpasning: @line.Customization</small>
+                                    }
+                                    @if (!string.IsNullOrEmpty(line.BarNote))
+                                    {
+                                        <small class="note">Besked: @line.BarNote</small>
+                                    }
+                                </span>
+                            </li>
+                        }
+                    </ul>
+
+                    <button class="btn btn-primary btn-block" @onclick="() => AdvanceAsync(order, column.NextStatus)"
+                            disabled="@_busyOrderIds.Contains(order.Id)">
+                        @column.ActionText
+                    </button>
+                </article>
+            }
+        </section>
+    }
+</div>
+
+@code {
+    // The three columns on the board and the button that moves an order to the next status.
+    // Delivered orders disappear from the board.
+    private sealed record BoardColumn(OrderStatus Status, string Title, OrderStatus NextStatus, string ActionText);
+
+    private static readonly BoardColumn[] Columns =
+    [
+        new(OrderStatus.Received, "Nye ordrer", OrderStatus.Preparing, "Start tilberedning"),
+        new(OrderStatus.Preparing, "Under tilberedning", OrderStatus.Ready, "Klar til servering"),
+        new(OrderStatus.Ready, "Klar til servering", OrderStatus.Delivered, "Markér som leveret")
+    ];
+
+    private readonly Dictionary<int, OrderDto> _orders = new();
+    private readonly HashSet<int> _busyOrderIds = new();
+    private string? _error;
+    private bool _isLoading;
+    private bool _isConnected;
+    private Timer? _clockTimer;
+
+    protected override async Task OnInitializedAsync()
+    {
+        Listener.OrderUpdated += OnOrderUpdated;
+        Listener.ConnectionChanged += OnConnectionChanged;
+
+        await Listener.StartAsync();
+        _isConnected = Listener.IsConnected;
+        await LoadAsync();
+
+        // Refresh the "x min" labels every 30 seconds.
+        _clockTimer = new Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
+    }
+
+    private async Task LoadAsync()
+    {
+        _isLoading = true;
+        var result = await Api.GetActiveOrdersAsync();
+        _isLoading = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _orders.Clear();
+        foreach (var order in result.Value!)
+        {
+            _orders[order.Id] = order;
+        }
+    }
+
+    /// <summary>Sequence diagram 3: the staff member changes the order's status.</summary>
+    private async Task AdvanceAsync(OrderDto order, OrderStatus newStatus)
+    {
+        _error = null;
+        _busyOrderIds.Add(order.Id);
+
+        var result = await Api.UpdateOrderStatusAsync(order.Id, newStatus);
+        _busyOrderIds.Remove(order.Id);
+
+        if (result.IsSuccess)
+        {
+            Apply(result.Value!);
+            return;
+        }
+
+        _error = result.ErrorMessage;
+
+        // The order was deleted (the guest deleted their profile) or changed by a colleague: fetch the current state.
+        if (result.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Conflict)
+        {
+            await LoadAsync();
+        }
+    }
+
+    // Called by the SignalR connection (BarDisplayNotifier) - possibly on another thread, hence InvokeAsync.
+    private void OnOrderUpdated(OrderDto order) => _ = InvokeAsync(() =>
+    {
+        Apply(order);
+        StateHasChanged();
+    });
+
+    private void OnConnectionChanged(bool isConnected) => _ = InvokeAsync(async () =>
+    {
+        _isConnected = isConnected;
+
+        // Messages may have been missed while the connection was down, so reload the board.
+        if (isConnected)
+        {
+            await LoadAsync();
+        }
+
+        StateHasChanged();
+    });
+
+    private void Apply(OrderDto order)
+    {
+        if (order.Status == OrderStatus.Delivered)
+        {
+            _orders.Remove(order.Id);
+        }
+        else
+        {
+            _orders[order.Id] = order;
+        }
+    }
+
+    private static string MinutesAgo(DateTime createdAtUtc)
+    {
+        var minutes = (int)Math.Max(0, (DateTime.UtcNow - createdAtUtc).TotalMinutes);
+        return minutes == 0 ? "lige nu" : $"{minutes} min";
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Listener.OrderUpdated -= OnOrderUpdated;
+        Listener.ConnectionChanged -= OnConnectionChanged;
+        if (_clockTimer is not null)
+        {
+            await _clockTimer.DisposeAsync();
+        }
+    }
+}

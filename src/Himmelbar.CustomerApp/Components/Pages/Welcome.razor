@@ -1,0 +1,53 @@
+@page "/velkommen"
+@inject GuestSession Session
+@inject NavigationManager Navigation
+
+<PageTitle>Velkommen – Himmelbar</PageTitle>
+
+@* Use case 1 "Aldersbekræftelse" / first screen in the wireframe "Alders Bekræftelse og oprettelse af
+   brugerprofil". The 18+ question is a pure UI check with no backend call (sequence diagram 1).
+   "Nej" blocks profile creation; ID is checked in person by staff when serving. *@
+<section class="screen center">
+    <h1 class="brand-title">Himmelbar</h1>
+
+    @if (!_declined)
+    {
+        <p class="question">Er du fyldt 18 år?</p>
+        <div class="button-row">
+            <button class="btn btn-primary btn-large" @onclick="ConfirmAge">Ja</button>
+            <button class="btn btn-secondary btn-large" @onclick="Decline">Nej</button>
+        </div>
+        <p class="hint">Personalet kan bede dig vise ID, når de serverer alkohol.</p>
+        <p class="hint">Har du allerede en profil? <a href="/opret?login=true">Log ind</a></p>
+    }
+    else
+    {
+        <div class="notice notice-error" role="alert">
+            <h2>Du skal være fyldt 18 år</h2>
+            <p>Du kan desværre ikke oprette en profil og bestille gennem Himmelbar. Spørg personalet i baren, hvis du har brug for hjælp.</p>
+        </div>
+        @* Nielsen: User control and freedom - the guest can go back if they pressed wrong. *@
+        <button class="btn btn-link" @onclick="() => _declined = false">Tilbage</button>
+    }
+</section>
+
+@code {
+    private bool _declined;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+        if (Session.IsSignedIn)
+        {
+            Navigation.NavigateTo(Session.Table is null ? "/" : "/menu");
+        }
+    }
+
+    private void ConfirmAge()
+    {
+        Session.ConfirmAge();
+        Navigation.NavigateTo("/opret");
+    }
+
+    private void Decline() => _declined = true;
+}

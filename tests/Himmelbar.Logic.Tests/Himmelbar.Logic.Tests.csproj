@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Himmelbar.Logic\Himmelbar.Logic.csproj" />
+    <ProjectReference Include="..\..\src\Himmelbar.Api\Himmelbar.Api.csproj" />
   </ItemGroup>
 
 </Project>

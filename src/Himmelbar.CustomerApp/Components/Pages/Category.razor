@@ -1,0 +1,154 @@
+@page "/menu/{Slug}"
+@inject GuestSession Session
+@inject HimmelbarApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>@(_category?.Title ?? "Menukort") – Himmelbar</PageTitle>
+
+@* Wireframe "Ordrebestilling", right screen: the products in a category with name, short description,
+   ingredients, price and a "+" button (Nielsen: Recognition rather than recall,
+   Flexibility and efficiency of use). Sold-out items are disabled (Nielsen: Error prevention). *@
+<section class="screen">
+    <a class="back-link" href="/menu">← Kategorier</a>
+
+    @if (_category is null)
+    {
+        <h1>Kategorien findes ikke</h1>
+    }
+    else
+    {
+        <h1>@_category.Title</h1>
+
+        <ErrorMessage Message="@_error" />
+
+        @if (_message is not null)
+        {
+            <div class="notice notice-success" role="status">@_message</div>
+        }
+
+        @if (_products is null && _error is null)
+        {
+            <p class="hint">Henter menukortet...</p>
+        }
+        else if (_products is not null)
+        {
+            <ul class="product-list">
+                @foreach (var product in _products)
+                {
+                    var inCart = Session.Cart.QuantityOf(product.Id);
+                    <li class="product-card @(product.IsAvailable ? "" : "sold-out")">
+                        <div class="product-info">
+                            <h2>@product.Name</h2>
+                            <p>@product.Description</p>
+                            @if (product.Ingredients.Count > 0)
+                            {
+                                <p class="ingredients">Ingredienser: @string.Join(", ", product.Ingredients)</p>
+                            }
+                            @if (product.ContainsAlcohol)
+                            {
+                                <span class="tag">18+</span>
+                            }
+                            @if (inCart > 0)
+                            {
+                                <span class="tag tag-accent">@inCart i kurven</span>
+                            }
+                        </div>
+                        <div class="product-buy">
+                            <span class="price">@DanishText.Price(product.Price)</span>
+                            @if (product.IsAvailable)
+                            {
+                                <button class="add-button" @onclick="() => AddAsync(product)" disabled="@_isBusy"
+                                        aria-label="Læg @product.Name i kurven">+</button>
+                            }
+                            else
+                            {
+                                <span class="sold-out-label">Udsolgt</span>
+                            }
+                        </div>
+                    </li>
+                }
+            </ul>
+        }
+
+        @if (!Session.Cart.IsEmpty)
+        {
+            <a class="btn btn-primary btn-block sticky-bottom" href="/kurv">
+                Gå til kurven (@Session.Cart.ItemCount) · @DanishText.Price(Session.Cart.Total)
+            </a>
+        }
+    }
+</section>
+
+@code {
+    [Parameter]
+    public string? Slug { get; set; }
+
+    private MenuCategories.MenuCategory? _category;
+    private List<ProductDto>? _products;
+    private string? _error;
+    private string? _message;
+    private bool _isBusy;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await Session.EnsureLoadedAsync();
+        if (!Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/velkommen");
+            return;
+        }
+
+        _category = MenuCategories.FindBySlug(Slug);
+        if (_category is null)
+        {
+            return;
+        }
+
+        // The menu is fetched every time, so sold-out status is up to date.
+        var result = await Api.GetProductsAsync();
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _products = result.Value!
+            .Where(product => _category.Categories.Contains(product.Category))
+            .OrderBy(product => product.Category)
+            .ThenBy(product => product.Name)
+            .ToList();
+    }
+
+    private async Task AddAsync(ProductDto product)
+    {
+        _error = null;
+        _message = null;
+
+        var requestedQuantity = Session.Cart.QuantityOf(product.Id) + 1;
+        if (requestedQuantity > Cart.MaxQuantityPerLine)
+        {
+            _error = $"Du kan højst bestille {Cart.MaxQuantityPerLine} stk. af samme vare ad gangen.";
+            return;
+        }
+
+        // Check stock before the item goes in the cart, so the guest is not surprised at checkout.
+        _isBusy = true;
+        var availability = await Api.CheckAvailabilityAsync(product.Id, requestedQuantity);
+        _isBusy = false;
+
+        if (!availability.IsSuccess)
+        {
+            _error = availability.ErrorMessage;
+            return;
+        }
+
+        if (!availability.Value!.IsAvailable)
+        {
+            _error = $"Der er desværre ikke flere {product.Name} på lager.";
+            return;
+        }
+
+        await Session.UpdateCartAsync(cart => cart.Add(product));
+        _message = $"{product.Name} er lagt i kurven.";
+    }
+}

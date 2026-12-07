@@ -480,3 +480,8 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Himmelbar SQLite database
+*.db
+*.db-wal
+*.db-shm

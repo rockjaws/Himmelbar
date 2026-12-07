@@ -1,0 +1,153 @@
+@page "/profil"
+@implements IDisposable
+@inject GuestSession Session
+@inject HimmelbarApiClient Api
+@inject OrderStatusListener StatusListener
+@inject NavigationManager Navigation
+
+<PageTitle>Min profil – Himmelbar</PageTitle>
+
+@* MVP item 2 "Bestillinger gemmes på profil" and use case 2 "Sletning af profil" (GDPR). *@
+<section class="screen">
+    @if (Session.Guest is not null)
+    {
+        <h1>Hej @Session.Guest.Name</h1>
+        <p class="hint">Mobilnummer: @Session.Guest.PhoneNumber</p>
+
+        <h2 class="section-title">Mine bestillinger</h2>
+        <ErrorMessage Message="@_error" />
+
+        @if (_orders is null && _error is null)
+        {
+            <p class="hint">Henter dine bestillinger...</p>
+        }
+        else if (_orders is { Count: 0 })
+        {
+            <p>Du har ikke bestilt noget endnu.</p>
+        }
+        else if (_orders is not null)
+        {
+            <ul class="history-list">
+                @foreach (var order in _orders)
+                {
+                    <li class="history-card">
+                        <div class="history-header">
+                            <a href="/ordre/@order.Id"><strong>Ordre #@order.OrderNumber</strong></a>
+                            <span class="status-pill status-@order.Status.ToString().ToLowerInvariant()">@DanishText.For(order.Status)</span>
+                        </div>
+                        <p class="hint">@DanishText.DateAndTime(order.CreatedAt) · Bord @order.TableNumber · @DanishText.For(order.TableArea)</p>
+                        <OrderLinesView Order="order" />
+                    </li>
+                }
+            </ul>
+        }
+
+        <div class="button-column">
+            <button class="btn btn-secondary btn-block" @onclick="SignOutAsync">Log ud</button>
+        </div>
+
+        <div class="danger-zone">
+            <h2 class="section-title">Slet profil</h2>
+            @if (!_confirmDelete)
+            {
+                <p>Du kan til enhver tid slette din profil. Dit navn, mobilnummer og alle dine bestillinger slettes permanent.</p>
+                <button class="btn btn-danger btn-block" @onclick="() => _confirmDelete = true">Slet min profil</button>
+            }
+            else
+            {
+                @* Two steps, so a profile is never deleted by accident (Nielsen: Error prevention). *@
+                <div class="notice notice-error" role="alert">
+                    <p><strong>Er du sikker?</strong> Din profil og hele din ordrehistorik slettes permanent og kan ikke gendannes.</p>
+                </div>
+                <div class="button-row">
+                    <button class="btn btn-danger" @onclick="DeleteProfileAsync" disabled="@_isBusy">
+                        @(_isBusy ? "Sletter..." : "Ja, slet min profil")
+                    </button>
+                    <button class="btn btn-secondary" @onclick="() => _confirmDelete = false" disabled="@_isBusy">Fortryd</button>
+                </div>
+            }
+        </div>
+    }
+</section>
+
+@code {
+    private List<OrderDto>? _orders;
+    private string? _error;
+    private bool _confirmDelete;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+        if (!Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/velkommen");
+            return;
+        }
+
+        var result = await Api.GetOrderHistoryAsync(Session.Token!);
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _orders = result.Value;
+
+        StatusListener.OrderUpdated += OnOrderUpdated;
+        await StatusListener.StartAsync(Session.Token!);
+    }
+
+    // Keeps the status of the orders in the history up to date (GuestNotifier).
+    private void OnOrderUpdated(OrderDto updated)
+    {
+        _ = InvokeAsync(() =>
+        {
+            if (_orders is null)
+            {
+                return;
+            }
+
+            var index = _orders.FindIndex(order => order.Id == updated.Id);
+            if (index >= 0)
+            {
+                _orders[index] = updated;
+            }
+            else
+            {
+                _orders.Insert(0, updated);
+            }
+
+            StateHasChanged();
+        });
+    }
+
+    private async Task SignOutAsync()
+    {
+        await StatusListener.StopAsync();
+        await Session.SignOutAsync();
+        Navigation.NavigateTo("/velkommen");
+    }
+
+    private async Task DeleteProfileAsync()
+    {
+        _isBusy = true;
+        _error = null;
+
+        var result = await Api.DeleteProfileAsync(Session.Token!);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            _confirmDelete = false;
+            return;
+        }
+
+        await StatusListener.StopAsync();
+        await Session.SignOutAsync();
+        Navigation.NavigateTo("/velkommen");
+    }
+
+    public void Dispose() => StatusListener.OrderUpdated -= OnOrderUpdated;
+}
