@@ -1,0 +1,113 @@
+@page "/login"
+@inject StaffSession Session
+@inject StaffApiClient Api
+@inject NavigationManager Navigation
+
+<PageTitle>Log ind – Himmelbar personale</PageTitle>
+
+@* Staff log in like guests: mobile number → temporary code (Should Have "Brugere og roller").
+   Only numbers registered by the owner on the "Personale" page can log in. *@
+<section class="login-box">
+    <h1>Log ind</h1>
+
+    @if (_step == Step.Phone)
+    {
+        <form class="form" @onsubmit="SendCodeAsync" @onsubmit:preventDefault>
+            <label class="field">
+                <span>Mobilnummer</span>
+                <span class="phone-input">
+                    <span class="country-code">+45</span>
+                    <input type="tel" inputmode="numeric" @bind="_phoneDigits" @bind:event="oninput"
+                           placeholder="12345678" maxlength="8" pattern="[0-9]{8}" autocomplete="tel-national" required />
+                </span>
+            </label>
+            <ErrorMessage Message="@_error" />
+            <button class="btn btn-primary btn-block" type="submit" disabled="@_isBusy">Send kode</button>
+        </form>
+    }
+    else
+    {
+        <form class="form" @onsubmit="LoginAsync" @onsubmit:preventDefault>
+            <p>Vi har sendt en kode til <strong>+45 @_phoneDigits</strong>.</p>
+            @if (_simulatedCode is not null)
+            {
+                <div class="notice notice-info" role="status">
+                    SMS-afsendelse er simuleret i denne version. Koden er <strong class="code">@_simulatedCode</strong>
+                </div>
+            }
+            <label class="field">
+                <span>Indtast kode</span>
+                <input type="text" inputmode="numeric" @bind="_code" @bind:event="oninput"
+                       placeholder="12345" maxlength="5" pattern="[0-9]{5}" autocomplete="one-time-code" required />
+            </label>
+            <ErrorMessage Message="@_error" />
+            <button class="btn btn-primary btn-block" type="submit" disabled="@_isBusy">Log ind</button>
+            <button class="btn-link" type="button" @onclick="() => { _step = Step.Phone; _error = null; }">Ret nummer</button>
+        </form>
+    }
+</section>
+
+@code {
+    private enum Step { Phone, Code }
+
+    private Step _step = Step.Phone;
+    private string _phoneDigits = string.Empty;
+    private string _code = string.Empty;
+    private string? _simulatedCode;
+    private string? _error;
+    private bool _isBusy;
+
+    private string PhoneNumber => "+45" + _phoneDigits.Trim();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Session.EnsureLoadedAsync();
+        if (Session.IsSignedIn)
+        {
+            Navigation.NavigateTo("/");
+        }
+    }
+
+    private async Task SendCodeAsync()
+    {
+        _error = null;
+        if (_phoneDigits.Trim().Length != 8 || !_phoneDigits.Trim().All(char.IsDigit))
+        {
+            _error = "Indtast et mobilnummer på 8 cifre.";
+            return;
+        }
+
+        _isBusy = true;
+        var result = await Api.RequestLoginCodeAsync(PhoneNumber);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        _simulatedCode = result.Value!.SimulatedCode;
+        _code = string.Empty;
+        _step = Step.Code;
+    }
+
+    private async Task LoginAsync()
+    {
+        _error = null;
+        _isBusy = true;
+        var result = await Api.LoginAsync(new LoginRequest(PhoneNumber, _code.Trim()));
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        await Session.SignInAsync(result.Value!);
+        // The navigation updates itself through StaffSession.Changed, and the order screen starts its
+        // live connection with the new login when it opens.
+        Navigation.NavigateTo("/");
+    }
+}

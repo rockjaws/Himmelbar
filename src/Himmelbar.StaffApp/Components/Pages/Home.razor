@@ -1,86 +1,118 @@
 @page "/"
 @implements IAsyncDisposable
 @inject StaffApiClient Api
+@inject StaffSession Session
 @inject BarDisplayListener Listener
 
 <PageTitle>Ordreoverblik – Himmelbar personale</PageTitle>
 
-@* The bar's order screen ("Personale (Barskærm)" in the architecture diagram).
+@* The bar's order screen ("Personale (Barskærm)" in the architecture diagram, Should Have "Ordreoverblik").
    New orders arrive live through BarDisplayNotifier (sequence diagram 2), and staff move the orders
    forward through the statuses (sequence diagram 3). Each card shows table number, indoor/rooftop,
-   time and notes, and is flagged when ID must be checked when serving. *@
-<div class="overview-header">
-    <h1>Ordreoverblik</h1>
-    <span class="connection @(_isConnected ? "online" : "offline")" role="status">
-        @(_isConnected ? "● Live" : "● Ingen live-forbindelse")
-    </span>
-    <button class="btn btn-secondary" @onclick="LoadAsync" disabled="@_isLoading">Opdater</button>
-</div>
-
-@if (_error is not null)
+   time and notes, and is flagged when ID must be checked when serving.
+   The overview can be split by work station: bartenders start on "Bar", kitchen staff on "Køkken". *@
+@if (!_isReady)
 {
-    <div class="notice notice-error" role="alert">
-        @_error
-        <button class="btn-link" @onclick="() => _error = null">Luk</button>
+    <p class="hint">Henter...</p>
+}
+else if (!_hasAccess)
+{
+    <NoAccess />
+}
+else
+{
+    <div class="overview-header">
+        <h1>Ordreoverblik</h1>
+        <span class="connection @(_isConnected ? "online" : "offline")" role="status">
+            @(_isConnected ? "● Live" : "● Ingen live-forbindelse")
+        </span>
+
+        <div class="segmented" role="group" aria-label="Arbejdsstation">
+            <button class="@(_station is null ? "active" : "")" aria-pressed="@(_station is null)" @onclick="() => _station = null">Alle</button>
+            <button class="@(_station == Station.Bar ? "active" : "")" aria-pressed="@(_station == Station.Bar)" @onclick="() => _station = Station.Bar">Bar</button>
+            <button class="@(_station == Station.Kitchen ? "active" : "")" aria-pressed="@(_station == Station.Kitchen)" @onclick="() => _station = Station.Kitchen">Køkken</button>
+        </div>
+
+        <button class="btn btn-secondary" @onclick="LoadAsync" disabled="@_isLoading">Opdater</button>
+    </div>
+
+    @if (_error is not null)
+    {
+        <div class="notice notice-error" role="alert">
+            @_error
+            <button class="btn-link" @onclick="() => _error = null">Luk</button>
+        </div>
+    }
+
+    <div class="board">
+        @foreach (var column in Columns)
+        {
+            var orders = _orders.Values
+                .Where(order => order.Status == column.Status && LinesForStation(order).Count > 0)
+                .OrderBy(order => order.CreatedAt)
+                .ToList();
+
+            <section class="board-column" aria-label="@column.Title">
+                <h2>@column.Title <span class="count">@orders.Count</span></h2>
+
+                @if (orders.Count == 0)
+                {
+                    <p class="empty">Ingen ordrer</p>
+                }
+
+                @foreach (var order in orders)
+                {
+                    var lines = LinesForStation(order);
+                    var otherLines = order.Lines.Count - lines.Count;
+
+                    <article class="order-card status-@order.Status.ToString().ToLowerInvariant()">
+                        <header class="order-card-header">
+                            <strong class="order-number">#@order.OrderNumber</strong>
+                            <span class="order-time">@DanishText.Time(order.CreatedAt) · @MinutesAgo(order.CreatedAt)</span>
+                        </header>
+
+                        <p class="order-table">Bord @order.TableNumber · @DanishText.For(order.TableArea)</p>
+
+                        @if (order.IsIdCheckRequired)
+                        {
+                            <p class="id-check">Tjek ID ved servering (18+)</p>
+                        }
+
+                        <ul class="order-lines">
+                            @foreach (var line in lines)
+                            {
+                                <li>
+                                    <span class="qty">@line.Quantity ×</span>
+                                    <span>
+                                        @line.ProductName
+                                        @if (!string.IsNullOrEmpty(line.Customization))
+                                        {
+                                            <small class="note">Tilpasning: @line.Customization</small>
+                                        }
+                                        @if (!string.IsNullOrEmpty(line.BarNote))
+                                        {
+                                            <small class="note">Besked: @line.BarNote</small>
+                                        }
+                                    </span>
+                                </li>
+                            }
+                        </ul>
+
+                        @if (otherLines > 0)
+                        {
+                            <p class="other-station">+ @otherLines @(otherLines == 1 ? "vare" : "varer") fra @(_station == Station.Bar ? "køkkenet" : "baren")</p>
+                        }
+
+                        <button class="btn btn-primary btn-block" @onclick="() => AdvanceAsync(order, column.NextStatus)"
+                                disabled="@_busyOrderIds.Contains(order.Id)">
+                            @column.ActionText
+                        </button>
+                    </article>
+                }
+            </section>
+        }
     </div>
 }
-
-<div class="board">
-    @foreach (var column in Columns)
-    {
-        var orders = _orders.Values.Where(order => order.Status == column.Status).OrderBy(order => order.CreatedAt).ToList();
-        <section class="board-column" aria-label="@column.Title">
-            <h2>@column.Title <span class="count">@orders.Count</span></h2>
-
-            @if (orders.Count == 0)
-            {
-                <p class="empty">Ingen ordrer</p>
-            }
-
-            @foreach (var order in orders)
-            {
-                <article class="order-card status-@order.Status.ToString().ToLowerInvariant()">
-                    <header class="order-card-header">
-                        <strong class="order-number">#@order.OrderNumber</strong>
-                        <span class="order-time">@DanishText.Time(order.CreatedAt) · @MinutesAgo(order.CreatedAt)</span>
-                    </header>
-
-                    <p class="order-table">Bord @order.TableNumber · @DanishText.For(order.TableArea)</p>
-
-                    @if (order.IsIdCheckRequired)
-                    {
-                        <p class="id-check">Tjek ID ved servering (18+)</p>
-                    }
-
-                    <ul class="order-lines">
-                        @foreach (var line in order.Lines)
-                        {
-                            <li>
-                                <span class="qty">@line.Quantity ×</span>
-                                <span>
-                                    @line.ProductName
-                                    @if (!string.IsNullOrEmpty(line.Customization))
-                                    {
-                                        <small class="note">Tilpasning: @line.Customization</small>
-                                    }
-                                    @if (!string.IsNullOrEmpty(line.BarNote))
-                                    {
-                                        <small class="note">Besked: @line.BarNote</small>
-                                    }
-                                </span>
-                            </li>
-                        }
-                    </ul>
-
-                    <button class="btn btn-primary btn-block" @onclick="() => AdvanceAsync(order, column.NextStatus)"
-                            disabled="@_busyOrderIds.Contains(order.Id)">
-                        @column.ActionText
-                    </button>
-                </article>
-            }
-        </section>
-    }
-</div>
 
 @code {
     // The three columns on the board and the button that moves an order to the next status.
@@ -96,13 +128,26 @@
 
     private readonly Dictionary<int, OrderDto> _orders = new();
     private readonly HashSet<int> _busyOrderIds = new();
+    private Station? _station;
     private string? _error;
+    private bool _isReady;
+    private bool _hasAccess;
     private bool _isLoading;
     private bool _isConnected;
     private Timer? _clockTimer;
 
     protected override async Task OnInitializedAsync()
     {
+        _hasAccess = await Session.RequireAccessAsync(StaffPermissions.CanHandleOrders);
+        _isReady = Session.IsSignedIn;
+        if (!_hasAccess)
+        {
+            return;
+        }
+
+        // Each role starts on its own station; the owner sees everything.
+        _station = StationRules.DefaultFor(Session.Staff!.Role);
+
         Listener.OrderUpdated += OnOrderUpdated;
         Listener.ConnectionChanged += OnConnectionChanged;
 
@@ -113,6 +158,12 @@
         // Refresh the "x min" labels every 30 seconds.
         _clockTimer = new Timer(_ => InvokeAsync(StateHasChanged), null, TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(30));
     }
+
+    /// <summary>The order lines the selected station prepares (all lines when no station is selected).</summary>
+    private List<OrderLineDto> LinesForStation(OrderDto order) =>
+        _station is null
+            ? order.Lines.ToList()
+            : order.Lines.Where(line => StationRules.For(line.Category) == _station).ToList();
 
     private async Task LoadAsync()
     {
@@ -133,7 +184,7 @@
         }
     }
 
-    /// <summary>Sequence diagram 3: the staff member changes the order's status.</summary>
+    /// <summary>Sequence diagram 3: the logged-in staff member changes the order's status.</summary>
     private async Task AdvanceAsync(OrderDto order, OrderStatus newStatus)
     {
         _error = null;

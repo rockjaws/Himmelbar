@@ -37,6 +37,7 @@ builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<ISmsSender, ConsoleSmsSender>();
 builder.Services.AddSingleton<LoginCodeService>();
 builder.Services.AddSingleton<GuestTokenService>();
+builder.Services.AddSingleton<StaffTokenService>();
 
 var app = builder.Build();
 
@@ -59,6 +60,12 @@ if (app.Environment.IsDevelopment())
 app.MapGuestEndpoints();
 app.MapMenuEndpoints();
 app.MapOrderEndpoints();
+app.MapStaffEndpoints();
+app.MapStockEndpoints();
+app.MapMenuAdminEndpoints();
 app.MapHub<OrderHub>(OrderHubContract.HubPath);
 
 app.Run();
+
+/// <summary>Makes the generated Program class visible to the endpoint tests (WebApplicationFactory).</summary>
+public partial class Program;

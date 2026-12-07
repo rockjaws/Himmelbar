@@ -18,6 +18,9 @@ public class Ingredient
     /// <summary>Low-stock threshold (used by "Udsolgt og lav beholdning", which is Could Have).</summary>
     public decimal MinimumThreshold { get; set; }
 
+    /// <summary>Is the stock at or below the minimum threshold? Shown as a warning on the staff app's stock page.</summary>
+    public bool IsBelowMinimum => StockQuantity <= MinimumThreshold;
+
     /// <summary>Is there at least <paramref name="requiredAmount"/> in stock?</summary>
     public bool HasSufficientStock(decimal requiredAmount) => StockQuantity >= requiredAmount;
 

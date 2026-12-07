@@ -38,6 +38,36 @@ internal sealed class FakeUserRepository : IUserRepository
     }
 
     public Staff? GetStaffById(int staffId) => Staff.FirstOrDefault(s => s.Id == staffId);
+
+    public Staff? GetStaffByPhone(string phoneNumber) => Staff.FirstOrDefault(s => s.PhoneNumber == phoneNumber);
+
+    public List<Staff> GetAllStaff() => Staff.ToList();
+
+    public bool SaveStaff(Staff staff)
+    {
+        if (Staff.Any(s => s.PhoneNumber == staff.PhoneNumber))
+        {
+            return false;
+        }
+
+        staff.Id = Staff.Count + 1;
+        Staff.Add(staff);
+        return true;
+    }
+
+    public bool UpdateStaffRole(int staffId, StaffRole role)
+    {
+        var staff = GetStaffById(staffId);
+        if (staff is null)
+        {
+            return false;
+        }
+
+        staff.Role = role;
+        return true;
+    }
+
+    public bool DeleteStaff(int staffId) => Staff.RemoveAll(s => s.Id == staffId) > 0;
 }
 
 internal sealed class FakeOrderRepository : IOrderRepository
@@ -62,10 +92,13 @@ internal sealed class FakeOrderRepository : IOrderRepository
 
     public List<Order> GetOrdersByGuest(int guestId) => Orders.Where(o => o.GuestId == guestId).ToList();
 
-    public bool UpdateOrderStatus(int orderId, OrderStatus newStatus)
+    public List<int?> StaffIds { get; } = new();
+
+    public bool UpdateOrderStatus(int orderId, OrderStatus newStatus, int? staffId = null)
     {
         Calls.Add(nameof(UpdateOrderStatus));
         StatusUpdates.Add((orderId, newStatus));
+        StaffIds.Add(staffId);
         return UpdateOrderStatusResult;
     }
 
@@ -101,6 +134,16 @@ internal sealed class FakeStockRepository : IStockRepository
     public bool UpdateUnitItemStock(int productId, int quantity) => true;
 
     public bool CheckStockAvailability(int productId, int quantity) => true;
+
+    public List<Ingredient> GetAllIngredients() => new();
+
+    public bool SaveIngredient(Ingredient ingredient) => true;
+
+    public bool AdjustIngredientStock(int ingredientId, decimal amount) => true;
+
+    public bool UpdateIngredientStock(int ingredientId, decimal quantity) => true;
+
+    public bool AdjustUnitItemStock(int productId, int amount) => true;
 }
 
 /// <summary>Observer that records every notification (Observer pattern).</summary>

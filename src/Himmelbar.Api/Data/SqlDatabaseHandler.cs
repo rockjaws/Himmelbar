@@ -125,24 +125,88 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
         return deletedGuests > 0;
     }
 
-    public Staff? GetStaffById(int staffId)
+    public Staff? GetStaffById(int staffId) =>
+        LoadStaff("WHERE id = $id", ("$id", staffId)).FirstOrDefault();
+
+    public Staff? GetStaffByPhone(string phoneNumber) =>
+        LoadStaff("WHERE phoneNumber = $phoneNumber", ("$phoneNumber", phoneNumber)).FirstOrDefault();
+
+    public List<Staff> GetAllStaff() => LoadStaff("ORDER BY name, id");
+
+    public bool SaveStaff(Staff staff)
     {
         using var connection = OpenConnection();
         using var command = CreateCommand(connection, null,
-            "SELECT id, name, role FROM Staff WHERE id = $id;", ("$id", staffId));
-        using var reader = command.ExecuteReader();
+            "INSERT INTO Staff (name, phoneNumber, role) VALUES ($name, $phoneNumber, $role) RETURNING id;",
+            ("$name", staff.Name),
+            ("$phoneNumber", staff.PhoneNumber),
+            ("$role", staff.Role.ToString()));
 
-        if (!reader.Read())
+        try
         {
-            return null;
+            staff.Id = Convert.ToInt32(command.ExecuteScalar());
+            return true;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintError)
+        {
+            // UX_Staff_phoneNumber: another staff member already uses this number.
+            return false;
+        }
+    }
+
+    public bool UpdateStaffRole(int staffId, StaffRole role)
+    {
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            "UPDATE Staff SET role = $role WHERE id = $id;",
+            ("$role", role.ToString()), ("$id", staffId));
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    public bool DeleteStaff(int staffId)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        // The orders stay (they belong to the guests), but no longer point to the deleted staff member.
+        using (var unlinkOrders = CreateCommand(connection, transaction,
+                   "UPDATE \"Order\" SET staffId = NULL WHERE staffId = $id;", ("$id", staffId)))
+        {
+            unlinkOrders.ExecuteNonQuery();
         }
 
-        return new Staff
+        int deleted;
+        using (var deleteStaff = CreateCommand(connection, transaction,
+                   "DELETE FROM Staff WHERE id = $id;", ("$id", staffId)))
         {
-            Id = reader.Int("id"),
-            Name = reader.String("name"),
-            Role = Enum.Parse<StaffRole>(reader.String("role"))
-        };
+            deleted = deleteStaff.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+        return deleted > 0;
+    }
+
+    /// <summary>Loads staff members. <paramref name="whereAndOrderSql"/> is a fixed SQL fragment from this class.</summary>
+    private List<Staff> LoadStaff(string whereAndOrderSql, params (string Name, object? Value)[] parameters)
+    {
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            $"SELECT id, name, phoneNumber, role FROM Staff {whereAndOrderSql};", parameters);
+        using var reader = command.ExecuteReader();
+
+        var staff = new List<Staff>();
+        while (reader.Read())
+        {
+            staff.Add(new Staff
+            {
+                Id = reader.Int("id"),
+                Name = reader.String("name"),
+                PhoneNumber = reader.NullableString("phoneNumber") ?? string.Empty,
+                Role = Enum.Parse<StaffRole>(reader.String("role"))
+            });
+        }
+
+        return staff;
     }
 
     // =========================================================================================
@@ -223,7 +287,7 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
     public List<Order> GetOrdersByGuest(int guestId) =>
         LoadOrders("WHERE o.guestId = $guestId", "ORDER BY o.createdAt DESC, o.id DESC", ("$guestId", guestId));
 
-    public bool UpdateOrderStatus(int orderId, OrderStatus newStatus)
+    public bool UpdateOrderStatus(int orderId, OrderStatus newStatus, int? staffId = null)
     {
         // Status may only move forward, so the row is only updated if its current status in the
         // database comes before the new one. This stops two staff members pressing at the same time
@@ -234,7 +298,7 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
             return false;
         }
 
-        var parameters = new List<(string, object?)> { ("$id", orderId), ("$newStatus", newStatus.ToString()) };
+        var parameters = new List<(string, object?)> { ("$id", orderId), ("$newStatus", newStatus.ToString()), ("$staffId", staffId) };
         var placeholders = new List<string>();
         for (var i = 0; i < earlierStatuses.Count; i++)
         {
@@ -244,7 +308,8 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
 
         using var connection = OpenConnection();
         using var command = CreateCommand(connection, null,
-            $"UPDATE \"Order\" SET status = $newStatus WHERE id = $id AND status IN ({string.Join(", ", placeholders)});",
+            // COALESCE keeps the current staff member when no new one is given.
+            $"UPDATE \"Order\" SET status = $newStatus, staffId = COALESCE($staffId, staffId) WHERE id = $id AND status IN ({string.Join(", ", placeholders)});",
             parameters.ToArray());
         return command.ExecuteNonQuery() > 0;
     }
@@ -406,7 +471,85 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
         // load all of it and let the domain class (Product.IsAvailable) decide.
         using var connection = OpenConnection();
         var products = LoadProducts(connection, null);
-        return products.TryGetValue(productId, out var product) && product.IsAvailable(quantity);
+        // Hidden products cannot be ordered, so they are never "available".
+        return products.TryGetValue(productId, out var product) && product.IsActive && product.IsAvailable(quantity);
+    }
+
+    public List<Ingredient> GetAllIngredients()
+    {
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            "SELECT id, name, stockQuantity, unit, minimumThreshold FROM Ingredient ORDER BY name;");
+        using var reader = command.ExecuteReader();
+
+        var ingredients = new List<Ingredient>();
+        while (reader.Read())
+        {
+            ingredients.Add(MapIngredient(reader, "id"));
+        }
+
+        return ingredients;
+    }
+
+    public bool SaveIngredient(Ingredient ingredient)
+    {
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            """
+            INSERT INTO Ingredient (name, stockQuantity, unit, minimumThreshold)
+            VALUES ($name, $stockQuantity, $unit, $minimumThreshold)
+            RETURNING id;
+            """,
+            ("$name", ingredient.Name),
+            ("$stockQuantity", ingredient.StockQuantity),
+            ("$unit", ingredient.Unit),
+            ("$minimumThreshold", ingredient.MinimumThreshold));
+
+        try
+        {
+            ingredient.Id = Convert.ToInt32(command.ExecuteScalar());
+            return true;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintError)
+        {
+            // UQ name: the ingredient already exists (or the values break a CHECK constraint).
+            return false;
+        }
+    }
+
+    public bool AdjustIngredientStock(int ingredientId, decimal amount)
+    {
+        // One UPDATE that both changes and checks the stock is atomic in SQLite, so a delivery or waste
+        // registration can never overwrite a deduction from an order placed at the same moment.
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            "UPDATE Ingredient SET stockQuantity = stockQuantity + $amount WHERE id = $id AND stockQuantity + $amount >= 0;",
+            ("$amount", amount), ("$id", ingredientId));
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    public bool UpdateIngredientStock(int ingredientId, decimal quantity)
+    {
+        if (quantity < 0)
+        {
+            return false;
+        }
+
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            "UPDATE Ingredient SET stockQuantity = $quantity WHERE id = $id;",
+            ("$quantity", quantity), ("$id", ingredientId));
+        return command.ExecuteNonQuery() > 0;
+    }
+
+    public bool AdjustUnitItemStock(int productId, int amount)
+    {
+        // Atomic for the same reason as AdjustIngredientStock.
+        using var connection = OpenConnection();
+        using var command = CreateCommand(connection, null,
+            "UPDATE UnitItem SET stockQuantity = stockQuantity + $amount WHERE productId = $productId AND stockQuantity + $amount >= 0;",
+            ("$amount", amount), ("$productId", productId));
+        return command.ExecuteNonQuery() > 0;
     }
 
     // =========================================================================================
@@ -430,15 +573,16 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
         int productId;
         using (var insertProduct = CreateCommand(connection, transaction,
                    """
-                   INSERT INTO Product (name, description, price, category, containsAlcohol)
-                   VALUES ($name, $description, $price, $category, $containsAlcohol)
+                   INSERT INTO Product (name, description, price, category, containsAlcohol, isActive)
+                   VALUES ($name, $description, $price, $category, $containsAlcohol, $isActive)
                    RETURNING id;
                    """,
                    ("$name", product.Name),
                    ("$description", product.Description),
                    ("$price", product.Price),
                    ("$category", product.Category.ToString()),
-                   ("$containsAlcohol", product.ContainsAlcohol)))
+                   ("$containsAlcohol", product.ContainsAlcohol),
+                   ("$isActive", product.IsActive)))
         {
             productId = Convert.ToInt32(insertProduct.ExecuteScalar());
         }
@@ -573,6 +717,127 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
         }
     }
 
+    public bool UpdateProduct(Product product)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        using (var updateProduct = CreateCommand(connection, transaction,
+                   """
+                   UPDATE Product
+                   SET name = $name, description = $description, price = $price, category = $category,
+                       containsAlcohol = $containsAlcohol, isActive = $isActive
+                   WHERE id = $id;
+                   """,
+                   ("$name", product.Name),
+                   ("$description", product.Description),
+                   ("$price", product.Price),
+                   ("$category", product.Category.ToString()),
+                   ("$containsAlcohol", product.ContainsAlcohol),
+                   ("$isActive", product.IsActive),
+                   ("$id", product.Id)))
+        {
+            if (updateProduct.ExecuteNonQuery() == 0)
+            {
+                return false; // Unknown product - the transaction is rolled back when disposed.
+            }
+        }
+
+        // The subtype row must already exist: a cocktail cannot become a unit item or the other way round.
+        // Stock (UnitItem.stockQuantity) is deliberately not touched - it is changed on the stock page.
+        using (var updateSubtype = product switch
+               {
+                   Cocktail cocktail => CreateCommand(connection, transaction,
+                       "UPDATE Cocktail SET glassType = $glassType, preparationTimeMinutes = $preparationTimeMinutes WHERE productId = $id;",
+                       ("$glassType", cocktail.GlassType),
+                       ("$preparationTimeMinutes", cocktail.PreparationTimeMinutes),
+                       ("$id", product.Id)),
+                   UnitItem unitItem => CreateCommand(connection, transaction,
+                       "UPDATE UnitItem SET minimumThreshold = $minimumThreshold WHERE productId = $id;",
+                       ("$minimumThreshold", unitItem.MinimumThreshold),
+                       ("$id", product.Id)),
+                   _ => throw new ArgumentException($"Ukendt produkttype: {product.GetType().Name}", nameof(product))
+               })
+        {
+            if (updateSubtype.ExecuteNonQuery() == 0)
+            {
+                return false;
+            }
+        }
+
+        transaction.Commit();
+        return true;
+    }
+
+    public bool UpdateRecipe(Recipe recipe)
+    {
+        using var connection = OpenConnection();
+        using var transaction = connection.BeginTransaction(deferred: false);
+
+        try
+        {
+            // Find the cocktail's existing recipe, so its id stays the same.
+            int? recipeId;
+            using (var findRecipe = CreateCommand(connection, transaction,
+                       "SELECT id FROM Recipe WHERE cocktailId = $cocktailId;", ("$cocktailId", recipe.CocktailId)))
+            {
+                var result = findRecipe.ExecuteScalar();
+                recipeId = result is null ? null : Convert.ToInt32(result);
+            }
+
+            if (recipeId is null)
+            {
+                using var insertRecipe = CreateCommand(connection, transaction,
+                    "INSERT INTO Recipe (instructions, cocktailId) VALUES ($instructions, $cocktailId) RETURNING id;",
+                    ("$instructions", recipe.Instructions), ("$cocktailId", recipe.CocktailId));
+                recipeId = Convert.ToInt32(insertRecipe.ExecuteScalar());
+            }
+            else
+            {
+                using var updateRecipe = CreateCommand(connection, transaction,
+                    "UPDATE Recipe SET instructions = $instructions WHERE id = $id;",
+                    ("$instructions", recipe.Instructions), ("$id", recipeId));
+                updateRecipe.ExecuteNonQuery();
+
+                // The lines are replaced as a whole (composition: they only exist as part of the recipe).
+                using var deleteLines = CreateCommand(connection, transaction,
+                    "DELETE FROM RecipeLine WHERE recipeId = $id;", ("$id", recipeId));
+                deleteLines.ExecuteNonQuery();
+            }
+
+            var lineIds = new List<int>();
+            foreach (var line in recipe.RecipeLines)
+            {
+                using var insertLine = CreateCommand(connection, transaction,
+                    """
+                    INSERT INTO RecipeLine (amount, unit, recipeId, ingredientId)
+                    VALUES ($amount, $unit, $recipeId, $ingredientId)
+                    RETURNING id;
+                    """,
+                    ("$amount", line.Amount),
+                    ("$unit", line.Unit),
+                    ("$recipeId", recipeId),
+                    ("$ingredientId", line.Ingredient.Id));
+                lineIds.Add(Convert.ToInt32(insertLine.ExecuteScalar()));
+            }
+
+            transaction.Commit();
+
+            recipe.Id = recipeId.Value;
+            for (var i = 0; i < lineIds.Count; i++)
+            {
+                recipe.RecipeLines[i].Id = lineIds[i];
+            }
+
+            return true;
+        }
+        catch (SqliteException ex) when (ex.SqliteErrorCode == SqliteConstraintError)
+        {
+            // The cocktail or one of the ingredients does not exist, or an amount is not positive.
+            return false;
+        }
+    }
+
     // =========================================================================================
     // Loading helpers
     // =========================================================================================
@@ -599,7 +864,7 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
         var products = new Dictionary<int, Product>();
         using (var command = CreateCommand(connection, transaction,
                    """
-                   SELECT p.id, p.name, p.description, p.price, p.category, p.containsAlcohol,
+                   SELECT p.id, p.name, p.description, p.price, p.category, p.containsAlcohol, p.isActive,
                           c.glassType, c.preparationTimeMinutes,
                           u.stockQuantity, u.minimumThreshold
                    FROM Product p
@@ -617,6 +882,7 @@ public class SqlDatabaseHandler : IUserRepository, IOrderRepository, IStockRepos
                     reader.Decimal("price"),
                     reader.Bool("containsAlcohol"));
                 product.Id = reader.Int("id");
+                product.IsActive = reader.Bool("isActive");
 
                 switch (product)
                 {

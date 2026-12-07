@@ -21,8 +21,10 @@ public interface IOrderRepository
     /// <summary>
     /// Saves a new status (sequence diagram 3, steps 2-5). Returns false if the order does not exist,
     /// or if the status in the database is already past newStatus (status may only move forward).
+    /// <paramref name="staffId"/> is the staff member who now handles the order (association "handles");
+    /// it was added for "Brugere og roller" and is optional so the diagram's two-parameter call still works.
     /// </summary>
-    bool UpdateOrderStatus(int orderId, OrderStatus newStatus);
+    bool UpdateOrderStatus(int orderId, OrderStatus newStatus, int? staffId = null);
 
     /// <summary>Finds the table from the value in its QR code. Returns null if the code is unknown.</summary>
     Table? GetTableByQrCode(string qrCode);

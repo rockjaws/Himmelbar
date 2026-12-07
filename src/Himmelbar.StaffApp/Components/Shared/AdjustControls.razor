@@ -1,0 +1,17 @@
+@* The quantity field and the three adjustment buttons on one stock row. *@
+<div class="adjust-controls">
+    <input type="number" min="0" step="any" aria-label="Mængde i @Unit" placeholder="Mængde"
+           value="@Quantities.GetValueOrDefault(Key)"
+           @oninput="e => Quantities[Key] = decimal.TryParse(e.Value?.ToString(), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : null" />
+    <button class="btn btn-small btn-delivery" disabled="@IsBusy" @onclick="() => OnAdjust.InvokeAsync(StockAdjustmentType.Delivery)">+ Levering</button>
+    <button class="btn btn-small btn-waste" disabled="@IsBusy" @onclick="() => OnAdjust.InvokeAsync(StockAdjustmentType.Waste)">− Svind/spild</button>
+    <button class="btn btn-small btn-secondary" disabled="@IsBusy" @onclick="() => OnAdjust.InvokeAsync(StockAdjustmentType.Count)">= Optælling</button>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Key { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public Dictionary<string, decimal?> Quantities { get; set; } = default!;
+    [Parameter] public string Unit { get; set; } = string.Empty;
+    [Parameter] public bool IsBusy { get; set; }
+    [Parameter] public EventCallback<StockAdjustmentType> OnAdjust { get; set; }
+}

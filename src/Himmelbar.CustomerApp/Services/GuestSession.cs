@@ -39,6 +39,16 @@ public sealed class GuestSession(
 
     public bool IsSignedIn => Token is not null && Guest is not null;
 
+    /// <summary>A one-time message for the next page, e.g. "Chips er udsolgt" after a reorder. Read it with <see cref="TakeFlashMessage"/>.</summary>
+    public string? FlashMessage { get; set; }
+
+    public string? TakeFlashMessage()
+    {
+        var message = FlashMessage;
+        FlashMessage = null;
+        return message;
+    }
+
     /// <summary>Raised when login, table or cart changes, so e.g. the top bar can update itself.</summary>
     public event Action? Changed;
 

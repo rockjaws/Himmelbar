@@ -9,7 +9,7 @@ namespace Himmelbar.Api.Hubs;
 /// The hub only decides who may join which group; the messages themselves are sent by
 /// GuestNotifier and BarDisplayNotifier (Observer pattern).
 /// </summary>
-public class OrderHub(GuestTokenService guestTokens, IConfiguration configuration) : Hub
+public class OrderHub(GuestTokenService guestTokens, StaffTokenService staffTokens) : Hub
 {
     /// <summary>A guest joins their own group and only receives updates about their own orders.</summary>
     public async Task<bool> JoinGuest(string token)
@@ -24,10 +24,11 @@ public class OrderHub(GuestTokenService guestTokens, IConfiguration configuratio
         return true;
     }
 
-    /// <summary>The bar's order screen joins the bar group and receives all orders.</summary>
-    public async Task<bool> JoinBar(string staffKey)
+    /// <summary>The bar's order screen joins the bar group and receives all orders. Requires a logged-in staff member.</summary>
+    public async Task<bool> JoinBar(string staffToken)
     {
-        if (!StaffKeyValidator.IsValid(configuration, staffKey))
+        var staff = staffTokens.GetStaff(staffToken);
+        if (staff is null || !staff.CanHandleOrders())
         {
             return false;
         }

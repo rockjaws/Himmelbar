@@ -1,0 +1,112 @@
+@page "/menukort"
+@inject StaffApiClient Api
+@inject StaffSession Session
+
+<PageTitle>Menukort – Himmelbar personale</PageTitle>
+
+@* Should Have "Menukort og priser": the owner can create, edit and hide products without a developer.
+   Hidden products disappear from the guests' menu, but stay in the database because old orders refer to them. *@
+@if (!_isReady)
+{
+    <p class="hint">Henter...</p>
+}
+else if (!_hasAccess)
+{
+    <NoAccess />
+}
+else
+{
+    <div class="overview-header">
+        <h1>Menukort</h1>
+        <a class="btn btn-primary" href="/menukort/ny">+ Nyt produkt</a>
+    </div>
+
+    <ErrorMessage Message="@_error" />
+
+    @if (_products is not null)
+    {
+        @foreach (var group in _products.GroupBy(product => product.Category).OrderBy(group => group.Key))
+        {
+            <h2>@DanishText.For(group.Key)</h2>
+            <table class="stock-table">
+                <thead>
+                    <tr><th>Produkt</th><th>Pris</th><th>Status</th><th></th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var product in group.OrderBy(product => product.Name))
+                    {
+                        <tr class="@(product.IsActive ? "" : "inactive")">
+                            <td>
+                                <strong>@product.Name</strong>
+                                <div class="hint">@product.Description</div>
+                            </td>
+                            <td class="number">@DanishText.Price(product.Price)</td>
+                            <td>
+                                @if (product.IsActive)
+                                {
+                                    <span class="active-badge">Vises</span>
+                                }
+                                else
+                                {
+                                    <span class="hidden-badge">Skjult</span>
+                                }
+                            </td>
+                            <td class="actions">
+                                <a class="btn btn-small btn-secondary" href="/menukort/@product.Id">Rediger</a>
+                                <button class="btn btn-small btn-secondary" disabled="@_isBusy" @onclick="() => ToggleAsync(product)">
+                                    @(product.IsActive ? "Skjul" : "Vis")
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
+    }
+}
+
+@code {
+    private List<AdminProductDto>? _products;
+    private string? _error;
+    private bool _isReady;
+    private bool _hasAccess;
+    private bool _isBusy;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _hasAccess = await Session.RequireAccessAsync(StaffPermissions.CanManageMenu);
+        _isReady = Session.IsSignedIn;
+        if (!_hasAccess)
+        {
+            return;
+        }
+
+        var result = await Api.GetMenuProductsAsync();
+        if (result.IsSuccess)
+        {
+            _products = result.Value;
+        }
+        else
+        {
+            _error = result.ErrorMessage;
+        }
+    }
+
+    /// <summary>Shows or hides the product on the guests' menu.</summary>
+    private async Task ToggleAsync(AdminProductDto product)
+    {
+        _error = null;
+        _isBusy = true;
+        var result = await Api.SetProductActiveAsync(product.Id, !product.IsActive);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        var index = _products!.FindIndex(p => p.Id == product.Id);
+        _products[index] = result.Value!;
+    }
+}

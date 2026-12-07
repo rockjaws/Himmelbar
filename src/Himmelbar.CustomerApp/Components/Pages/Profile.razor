@@ -37,6 +37,10 @@
                         </div>
                         <p class="hint">@DanishText.DateAndTime(order.CreatedAt) · Bord @order.TableNumber · @DanishText.For(order.TableArea)</p>
                         <OrderLinesView Order="order" />
+                        @* Should Have "Genbestilling": put the same items in the cart again. *@
+                        <button class="btn btn-secondary btn-block reorder-button" @onclick="() => ReorderAsync(order)" disabled="@_isBusy">
+                            Bestil igen
+                        </button>
                     </li>
                 }
             </ul>
@@ -120,6 +124,40 @@
 
             StateHasChanged();
         });
+    }
+
+    /// <summary>
+    /// Reorder: the previous order's items go into the cart with today's prices, and the guest checks the
+    /// cart and the table before pressing "Bestil" (Nielsen: User control and freedom).
+    /// </summary>
+    private async Task ReorderAsync(OrderDto order)
+    {
+        _error = null;
+        _isBusy = true;
+        var menu = await Api.GetProductsAsync();
+        _isBusy = false;
+
+        if (!menu.IsSuccess)
+        {
+            _error = menu.ErrorMessage;
+            return;
+        }
+
+        IReadOnlyList<string> skipped = [];
+        await Session.UpdateCartAsync(cart => skipped = cart.AddFromOrder(order, menu.Value!));
+
+        if (skipped.Count == order.Lines.Count)
+        {
+            _error = "Ingen af varerne fra denne ordre kan bestilles lige nu.";
+            return;
+        }
+
+        if (skipped.Count > 0)
+        {
+            Session.FlashMessage = $"Følgende kunne ikke bestilles igen, fordi de er udsolgt eller ikke længere er på menukortet: {string.Join(", ", skipped)}.";
+        }
+
+        Navigation.NavigateTo("/kurv");
     }
 
     private async Task SignOutAsync()

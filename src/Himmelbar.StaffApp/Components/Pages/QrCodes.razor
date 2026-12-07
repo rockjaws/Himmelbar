@@ -1,5 +1,6 @@
 @page "/qr-koder"
 @inject StaffApiClient Api
+@inject StaffSession Session
 @inject QrCodeService QrCodeGenerator
 
 <PageTitle>QR-koder – Himmelbar personale</PageTitle>
@@ -52,6 +53,12 @@ else
 
     protected override async Task OnInitializedAsync()
     {
+        // Every logged-in staff member may print the QR codes.
+        if (!await Session.RequireAccessAsync())
+        {
+            return;
+        }
+
         var result = await Api.GetTablesAsync();
         if (result.IsSuccess)
         {

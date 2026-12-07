@@ -15,6 +15,10 @@ public class HimmelbarApiClient(HttpClient httpClient, ILogger<HimmelbarApiClien
     private const string ConnectionErrorMessage = "Kunne ikke få forbindelse til Himmelbar. Tjek din forbindelse og prøv igen.";
     private const string UnknownErrorMessage = "Der opstod en uventet fejl. Prøv igen om lidt.";
 
+    /// <summary>All tables, so the guest can pick one from a list instead of scanning the QR code.</summary>
+    public Task<ApiResult<List<TableDto>>> GetTablesAsync() =>
+        SendAsync<List<TableDto>>(HttpMethod.Get, "api/tables");
+
     public Task<ApiResult<TableDto>> GetTableAsync(string qrCode) =>
         SendAsync<TableDto>(HttpMethod.Get, $"api/tables/{Uri.EscapeDataString(qrCode)}");
 

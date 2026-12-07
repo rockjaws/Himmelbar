@@ -1,0 +1,10 @@
+@* Shows an error in plain Danish next to the action that failed. *@
+@if (!string.IsNullOrEmpty(Message))
+{
+    <div class="notice notice-error" role="alert">@Message</div>
+}
+
+@code {
+    [Parameter]
+    public string? Message { get; set; }
+}

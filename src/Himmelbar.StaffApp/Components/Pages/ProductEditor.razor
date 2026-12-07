@@ -1,0 +1,274 @@
+@page "/menukort/ny"
+@page "/menukort/{ProductId:int}"
+@inject StaffApiClient Api
+@inject StaffSession Session
+@inject NavigationManager Navigation
+
+<PageTitle>@(IsNew ? "Nyt produkt" : "Rediger produkt") – Himmelbar personale</PageTitle>
+
+@* Create or edit a product (Should Have "Menukort og priser"). Cocktails and mocktails get a recipe,
+   which the system uses to deduct the ingredients when the drink is sold (core MVP item 3).
+   Beer, wine and snacks get their own stock instead. *@
+@if (!_isReady)
+{
+    <p class="hint">Henter...</p>
+}
+else if (!_hasAccess)
+{
+    <NoAccess />
+}
+else
+{
+    <a class="back-link" href="/menukort">← Menukort</a>
+    <h1>@(IsNew ? "Nyt produkt" : $"Rediger {_name}")</h1>
+
+    <form class="editor" @onsubmit="SaveAsync" @onsubmit:preventDefault>
+        <div class="editor-grid">
+            <label class="field">
+                <span>Navn</span>
+                <input @bind="_name" @bind:event="oninput" maxlength="100" required />
+            </label>
+
+            <label class="field">
+                <span>Kategori</span>
+                @* The kind (cocktail or unit item) cannot change after creation, so only matching categories are offered. *@
+                <select @bind="_category">
+                    @foreach (var category in AllowedCategories)
+                    {
+                        <option value="@category">@DanishText.For(category)</option>
+                    }
+                </select>
+            </label>
+
+            <label class="field">
+                <span>Pris (kr.)</span>
+                <input type="number" min="0" max="10000" step="0.5" @bind="_price" @bind:event="oninput" required />
+            </label>
+
+            <label class="field checkbox">
+                <input type="checkbox" @bind="_containsAlcohol" />
+                <span>Indeholder alkohol (18+)</span>
+            </label>
+
+            <label class="field checkbox">
+                <input type="checkbox" @bind="_isActive" />
+                <span>Vises på gæsternes menukort</span>
+            </label>
+        </div>
+
+        <label class="field">
+            <span>Beskrivelse</span>
+            <textarea rows="2" maxlength="500" @bind="_description" @bind:event="oninput"></textarea>
+        </label>
+
+        @if (IsMixedDrink)
+        {
+            <fieldset>
+                <legend>Opskrift</legend>
+
+                <div class="editor-grid">
+                    <label class="field">
+                        <span>Glastype</span>
+                        <input @bind="_glassType" maxlength="50" placeholder="Highball" />
+                    </label>
+                    <label class="field">
+                        <span>Tilberedningstid (min.)</span>
+                        <input type="number" min="0" max="120" @bind="_preparationTimeMinutes" />
+                    </label>
+                </div>
+
+                <table class="stock-table recipe-table">
+                    <thead><tr><th>Ingrediens</th><th>Mængde pr. drink</th><th></th></tr></thead>
+                    <tbody>
+                        @foreach (var line in _recipeLines)
+                        {
+                            <tr>
+                                <td>
+                                    <select @bind="line.IngredientId" aria-label="Ingrediens">
+                                        <option value="0">Vælg ingrediens</option>
+                                        @foreach (var ingredient in _ingredients)
+                                        {
+                                            <option value="@ingredient.Id">@ingredient.Name (@ingredient.Unit)</option>
+                                        }
+                                    </select>
+                                </td>
+                                <td>
+                                    <input type="number" min="0" step="0.5" @bind="line.Amount" aria-label="Mængde" />
+                                    @UnitOf(line.IngredientId)
+                                </td>
+                                <td>
+                                    <button type="button" class="btn btn-small btn-secondary" @onclick="() => _recipeLines.Remove(line)">Fjern</button>
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+                <button type="button" class="btn btn-secondary" @onclick="() => _recipeLines.Add(new RecipeLineInput())">+ Tilføj ingrediens</button>
+                <p class="hint">Mangler en ingrediens? Ejeren kan tilføje den på siden <a href="/lager">Lager</a>.</p>
+
+                <label class="field">
+                    <span>Fremgangsmåde</span>
+                    <textarea rows="3" maxlength="1000" @bind="_instructions"></textarea>
+                </label>
+            </fieldset>
+        }
+        else
+        {
+            <fieldset>
+                <legend>Lager</legend>
+                <div class="editor-grid">
+                    @if (IsNew)
+                    {
+                        <label class="field">
+                            <span>Startbeholdning (stk.)</span>
+                            <input type="number" min="0" @bind="_startingStock" />
+                        </label>
+                    }
+                    else
+                    {
+                        <p class="hint">Beholdningen ændres på siden <a href="/lager">Lager</a> (levering, svind og optælling).</p>
+                    }
+                    <label class="field">
+                        <span>Minimum (advarsel ved lav beholdning)</span>
+                        <input type="number" min="0" @bind="_minimumThreshold" />
+                    </label>
+                </div>
+            </fieldset>
+        }
+
+        <ErrorMessage Message="@_error" />
+
+        <button class="btn btn-primary" type="submit" disabled="@_isBusy">
+            @(_isBusy ? "Gemmer..." : "Gem produkt")
+        </button>
+    </form>
+}
+
+@code {
+    [Parameter]
+    public int? ProductId { get; set; }
+
+    private sealed class RecipeLineInput
+    {
+        public int IngredientId { get; set; }
+        public decimal Amount { get; set; }
+    }
+
+    private static readonly ProductCategory[] MixedDrinkCategories = [ProductCategory.Cocktail, ProductCategory.Mocktail];
+    private static readonly ProductCategory[] UnitItemCategories = [ProductCategory.Beer, ProductCategory.Wine, ProductCategory.Snack];
+
+    private List<IngredientStockDto> _ingredients = new();
+    private readonly List<RecipeLineInput> _recipeLines = new();
+    private string _name = string.Empty;
+    private string _description = string.Empty;
+    private decimal _price;
+    private ProductCategory _category = ProductCategory.Cocktail;
+    private ProductCategory? _originalCategory;
+    private bool _containsAlcohol = true;
+    private bool _isActive = true;
+    private string _glassType = string.Empty;
+    private int _preparationTimeMinutes = 3;
+    private string _instructions = string.Empty;
+    private int _startingStock;
+    private int _minimumThreshold;
+    private string? _error;
+    private bool _isReady;
+    private bool _hasAccess;
+    private bool _isBusy;
+
+    private bool IsNew => ProductId is null;
+
+    private bool IsMixedDrink => MixedDrinkCategories.Contains(_category);
+
+    // A new product can be any category; an existing one only a category of the same kind.
+    private IEnumerable<ProductCategory> AllowedCategories =>
+        _originalCategory is null
+            ? Enum.GetValues<ProductCategory>()
+            : MixedDrinkCategories.Contains(_originalCategory.Value) ? MixedDrinkCategories : UnitItemCategories;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _hasAccess = await Session.RequireAccessAsync(StaffPermissions.CanManageMenu);
+        _isReady = Session.IsSignedIn;
+        if (!_hasAccess)
+        {
+            return;
+        }
+
+        // The ingredients for the recipe editor come from the stock overview.
+        var stock = await Api.GetStockAsync();
+        if (!stock.IsSuccess)
+        {
+            _error = stock.ErrorMessage;
+            return;
+        }
+
+        _ingredients = stock.Value!.Ingredients.ToList();
+
+        if (IsNew)
+        {
+            _recipeLines.Add(new RecipeLineInput());
+            return;
+        }
+
+        var products = await Api.GetMenuProductsAsync();
+        var product = products.Value?.FirstOrDefault(p => p.Id == ProductId);
+        if (product is null)
+        {
+            _error = products.ErrorMessage ?? "Produktet findes ikke.";
+            return;
+        }
+
+        _name = product.Name;
+        _description = product.Description;
+        _price = product.Price;
+        _category = product.Category;
+        _originalCategory = product.Category;
+        _containsAlcohol = product.ContainsAlcohol;
+        _isActive = product.IsActive;
+        _glassType = product.GlassType ?? string.Empty;
+        _preparationTimeMinutes = product.PreparationTimeMinutes ?? 0;
+        _instructions = product.Instructions ?? string.Empty;
+        _minimumThreshold = product.MinimumThreshold ?? 0;
+        _recipeLines.AddRange(product.RecipeLines.Select(line => new RecipeLineInput { IngredientId = line.IngredientId, Amount = line.Amount }));
+    }
+
+    private string UnitOf(int ingredientId) => _ingredients.FirstOrDefault(i => i.Id == ingredientId)?.Unit ?? string.Empty;
+
+    private async Task SaveAsync()
+    {
+        _error = null;
+
+        if (IsMixedDrink && _recipeLines.Any(line => line.IngredientId == 0 || line.Amount <= 0))
+        {
+            _error = "Vælg en ingrediens og skriv en mængde større end 0 på hver linje i opskriften.";
+            return;
+        }
+
+        var request = new SaveProductRequest(
+            _name,
+            _description,
+            _price,
+            _category,
+            _containsAlcohol,
+            _isActive,
+            IsMixedDrink ? _glassType : null,
+            IsMixedDrink ? _preparationTimeMinutes : null,
+            IsMixedDrink ? _instructions : null,
+            IsMixedDrink ? _recipeLines.Select(line => new RecipeLineRequest(line.IngredientId, line.Amount)).ToList() : null,
+            !IsMixedDrink && IsNew ? _startingStock : null,
+            !IsMixedDrink ? _minimumThreshold : null);
+
+        _isBusy = true;
+        var result = IsNew ? await Api.CreateProductAsync(request) : await Api.UpdateProductAsync(ProductId!.Value, request);
+        _isBusy = false;
+
+        if (!result.IsSuccess)
+        {
+            _error = result.ErrorMessage;
+            return;
+        }
+
+        Navigation.NavigateTo("/menukort");
+    }
+}

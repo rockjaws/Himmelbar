@@ -28,8 +28,41 @@ public static class DtoMapping
             product.Price,
             product.Category,
             product.ContainsAlcohol,
-            product.IsAvailable(1),
+            product.IsActive && product.IsAvailable(1),
             ingredients);
+    }
+
+    public static StaffDto ToDto(this Staff staff) => new(staff.Id, staff.Name, staff.PhoneNumber, staff.Role);
+
+    public static IngredientStockDto ToStockDto(this Ingredient ingredient) =>
+        new(ingredient.Id, ingredient.Name, ingredient.StockQuantity, ingredient.Unit, ingredient.MinimumThreshold, ingredient.IsBelowMinimum);
+
+    public static UnitItemStockDto ToStockDto(this UnitItem unitItem) =>
+        new(unitItem.Id, unitItem.Name, unitItem.Category, unitItem.StockQuantity, unitItem.MinimumThreshold, unitItem.IsActive, unitItem.IsBelowMinimum);
+
+    /// <summary>Every editable detail of a product, for the owner's menu administration.</summary>
+    public static AdminProductDto ToAdminDto(this Product product)
+    {
+        var cocktail = product as Cocktail;
+        var unitItem = product as UnitItem;
+        var recipeLines = cocktail?.Recipe?.RecipeLines
+            .Select(line => new RecipeLineDto(line.Ingredient.Id, line.Ingredient.Name, line.Amount, line.Unit))
+            .ToList() ?? new List<RecipeLineDto>();
+
+        return new AdminProductDto(
+            product.Id,
+            product.Name,
+            product.Description,
+            product.Price,
+            product.Category,
+            product.ContainsAlcohol,
+            product.IsActive,
+            cocktail?.GlassType,
+            cocktail?.PreparationTimeMinutes,
+            cocktail?.Recipe?.Instructions,
+            recipeLines,
+            unitItem?.StockQuantity,
+            unitItem?.MinimumThreshold);
     }
 
     public static OrderDto ToDto(this Order order)

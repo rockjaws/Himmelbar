@@ -9,7 +9,7 @@ namespace Himmelbar.StaffApp.Services;
 /// (Observer pattern, sequence diagrams 2 and 3), so the bar's order screen updates without refreshing.
 /// One connection per open order screen (Blazor circuit).
 /// </summary>
-public sealed class BarDisplayListener(IConfiguration configuration, ILogger<BarDisplayListener> logger) : IAsyncDisposable
+public sealed class BarDisplayListener(IConfiguration configuration, StaffAccessToken accessToken, ILogger<BarDisplayListener> logger) : IAsyncDisposable
 {
     private HubConnection? _connection;
 
@@ -75,10 +75,11 @@ public sealed class BarDisplayListener(IConfiguration configuration, ILogger<Bar
             return;
         }
 
-        var joined = await _connection.InvokeAsync<bool>(OrderHubContract.JoinBar, configuration["Staff:ApiKey"] ?? string.Empty);
+        // The API only lets logged-in staff join the bar group.
+        var joined = await _connection.InvokeAsync<bool>(OrderHubContract.JoinBar, accessToken.Value ?? string.Empty);
         if (!joined)
         {
-            logger.LogWarning("API'et afviste personalenøglen. Tjek Staff:ApiKey i appsettings.json.");
+            logger.LogWarning("API'et afviste personalets login ved tilmelding til live-opdateringer.");
         }
     }
 
